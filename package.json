@@ -1,0 +1,24 @@
+{
+  "name": "mediorbit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MediOrbit - Intelligent Hospital Care & Appointment Platform (Monorepo Root)",
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently --names \"CLIENT,SERVER\" --prefix-colors \"cyan,green\" --kill-others-on-fail \"npm run client\" \"npm run server\"",
+    "client": "npm --prefix client run dev",
+    "server": "npm --prefix server run dev",
+    "install:client": "npm --prefix client install",
+    "install:server": "npm --prefix server install",
+    "install:all": "npm --prefix client install && npm --prefix server install",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "prettier": "^3.4.2"
+  }
+}
