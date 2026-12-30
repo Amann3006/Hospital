@@ -1,6 +1,10 @@
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, beforeEach } from 'vitest';
+import '../src/models/appointment.model.js';
+import '../src/models/doctor.model.js';
+import '../src/models/patient.model.js';
+import '../src/models/user.model.js';
 
 // Set deterministic test environment variables BEFORE importing app/env
 process.env.NODE_ENV = 'test';
@@ -15,8 +19,13 @@ process.env.JSON_BODY_LIMIT = '100kb';
 let mongoServer: MongoMemoryServer | undefined;
 
 beforeAll(async () => {
-  mongoServer = await MongoMemoryServer.create();
-  await mongoose.connect(mongoServer.getUri());
+  const externalUri = process.env.TEST_MONGODB_URI;
+  if (externalUri) {
+    await mongoose.connect(externalUri);
+  } else {
+    mongoServer = await MongoMemoryServer.create();
+    await mongoose.connect(mongoServer.getUri());
+  }
   // Ensure partial unique indexes are built before tests exercise conflict handling
   await Promise.all(Object.values(mongoose.models).map((model) => model.syncIndexes()));
 });

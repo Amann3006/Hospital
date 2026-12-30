@@ -8,8 +8,18 @@ on:
 
 jobs:
   server:
-    name: Server (Typecheck, Lint, Build & Tests)
+    name: Server (Typecheck, Lint, Build & Tests with MongoDB)
     runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval \"db.adminCommand('ping').ok\""
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 6
     defaults:
       run:
         working-directory: server
@@ -36,7 +46,9 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Run API tests
+      - name: Run Mongoose & API tests against MongoDB 7
+        env:
+          TEST_MONGODB_URI: mongodb://127.0.0.1:27017/mediorbit-ci-test
         run: npm test
 
   client:

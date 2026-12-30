@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const objectIdRegex = /^[a-fA-F0-9]{24}$/;
+export const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
 export const timeSlotRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const phoneRegex = /^[+]?[\d\s()-]{7,20}$/;
