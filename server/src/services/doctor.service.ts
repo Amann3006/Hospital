@@ -1,7 +1,12 @@
 import { AppointmentModel } from '../models/appointment.model.js';
 import { DoctorModel, type IDoctorDocument } from '../models/doctor.model.js';
-import { NotFoundError } from '../utils/AppError.js';
-import type { ListDoctorsQuery } from '../validators/doctor.validator.js';
+import { ConflictError, NotFoundError } from '../utils/AppError.js';
+import type {
+  CreateDoctorInput,
+  ListDoctorsQuery,
+  UpdateAvailabilityInput,
+  UpdateDoctorInput,
+} from '../validators/doctor.validator.js';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -102,4 +107,40 @@ export async function getDoctorAvailability(
     availableSlots,
     bookedSlots,
   };
+}
+
+export async function createDoctor(input: CreateDoctorInput): Promise<IDoctorDocument> {
+  const existing = await DoctorModel.findOne({ email: input.email }).lean();
+  if (existing) {
+    throw new ConflictError('A doctor with this email already exists');
+  }
+  return DoctorModel.create(input);
+}
+
+export async function updateDoctorById(
+  doctorId: string,
+  input: UpdateDoctorInput,
+): Promise<IDoctorDocument> {
+  const doctor = await DoctorModel.findByIdAndUpdate(doctorId, input, {
+    new: true,
+    runValidators: true,
+  }).exec();
+  if (!doctor) {
+    throw new NotFoundError('Doctor not found');
+  }
+  return doctor;
+}
+
+export async function updateDoctorAvailabilityByUser(
+  userId: string,
+  input: UpdateAvailabilityInput,
+): Promise<IDoctorDocument> {
+  const doctor = await DoctorModel.findOneAndUpdate({ userId }, input, {
+    new: true,
+    runValidators: true,
+  }).exec();
+  if (!doctor) {
+    throw new NotFoundError('No doctor profile linked to this account');
+  }
+  return doctor;
 }

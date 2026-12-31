@@ -12,6 +12,7 @@
     "lint": "eslint src tests",
     "test": "vitest run",
     "test:watch": "vitest",
+    "seed": "tsx scripts/seed.ts",
     "benchmark": "tsx scripts/benchmark.ts"
   },
   "dependencies": {

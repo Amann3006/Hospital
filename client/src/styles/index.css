@@ -9,6 +9,10 @@
   --color-orbit-mint-soft: #99f6e4;
   --color-orbit-ice: #e8f1f8;
   --color-orbit-muted: #94a9c9;
+  --color-orbit-success: #34d399;
+  --color-orbit-warning: #fbbf24;
+  --color-orbit-danger: #f87171;
+  --color-orbit-info: #38bdf8;
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
@@ -22,5 +26,31 @@
   body {
     font-family: var(--font-sans);
     background: radial-gradient(circle at top right, #162a4f 0%, #0a1124 55%);
+    color: var(--color-orbit-ice);
   }
+
+  :focus-visible {
+    outline: 2px solid var(--color-orbit-mint);
+    outline-offset: 2px;
+  }
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgb(5 10 22 / 0.72);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Subtle responsive table container */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(460px, 72vh);
+  container-type: inline-size;
 }

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { appointmentRouter } from './appointment.routes.js';
 import { authRouter } from './auth.routes.js';
+import { dashboardRouter } from './dashboard.routes.js';
 import { doctorRouter } from './doctor.routes.js';
 import { healthRouter } from './health.routes.js';
 import { patientRouter } from './patient.routes.js';
@@ -9,6 +10,7 @@ export const apiRouter = Router();
 
 apiRouter.use('/health', healthRouter);
 apiRouter.use('/auth', authRouter);
+apiRouter.use('/dashboard', dashboardRouter);
 apiRouter.use('/doctors', doctorRouter);
 apiRouter.use('/patients', patientRouter);
 apiRouter.use('/appointments', appointmentRouter);

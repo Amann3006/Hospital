@@ -52,7 +52,7 @@ jobs:
         run: npm test
 
   client:
-    name: Client (Typecheck & Build)
+    name: Client (Typecheck, Lint, Tests & Build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -73,6 +73,12 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run component tests
+        run: npm test
 
       - name: Build
         run: npm run build
