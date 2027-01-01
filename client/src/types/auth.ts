@@ -7,12 +7,12 @@ export interface AuthUser {
   role: UserRole;
   phone?: string;
   dateOfBirth?: string;
+  isActive?: boolean;
   createdAt?: string;
 }
 
 export interface AuthResult {
   user: AuthUser;
-  token: string;
 }
 
 export interface RegisterPayload {

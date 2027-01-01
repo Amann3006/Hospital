@@ -4,6 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { AuthContext, type AuthContextValue } from '@/context/authContextObject';
 import { ProtectedRoute } from '@/features/authentication/ProtectedRoute';
+import { PublicRoute } from '@/features/authentication/PublicRoute';
+import { RoleBasedRoute } from '@/features/authentication/RoleBasedRoute';
 import { PatientDashboardPage } from '@/pages/PatientDashboardPage';
 import { dashboardService } from '@/services/dashboardService';
 
@@ -17,22 +19,17 @@ vi.mock('@/services/dashboardService', () => ({
 
 const patientAuth: AuthContextValue = {
   user: { id: 'u1', name: 'Aarav Mehta', email: 'aarav@example.com', role: 'patient' },
-  token: 'test-token',
   isAuthenticated: true,
   isLoading: false,
+  sessionError: null,
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
 };
 
-describe('PatientDashboardPage & role-based route protection', () => {
-  it('redirects unauthenticated users to /login', () => {
-    const anon: AuthContextValue = {
-      ...patientAuth,
-      user: null,
-      token: null,
-      isAuthenticated: false,
-    };
+describe('PatientDashboardPage & route guards', () => {
+  it('redirects unauthenticated users to /login via ProtectedRoute', () => {
+    const anon: AuthContextValue = { ...patientAuth, user: null, isAuthenticated: false };
 
     render(
       <AuthContext.Provider value={anon}>
@@ -42,7 +39,7 @@ describe('PatientDashboardPage & role-based route protection', () => {
             <Route
               path="/patient"
               element={
-                <ProtectedRoute allowedRoles={['patient']}>
+                <ProtectedRoute>
                   <p>Protected Patient View</p>
                 </ProtectedRoute>
               }
@@ -55,6 +52,28 @@ describe('PatientDashboardPage & role-based route protection', () => {
     expect(screen.getByText('Login Screen')).toBeInTheDocument();
   });
 
+  it('redirects authenticated users away from /login via PublicRoute', () => {
+    render(
+      <AuthContext.Provider value={patientAuth}>
+        <MemoryRouter initialEntries={['/login']}>
+          <Routes>
+            <Route path="/patient" element={<p>Patient Home</p>} />
+            <Route
+              path="/login"
+              element={
+                <PublicRoute>
+                  <p>Login Form</p>
+                </PublicRoute>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.getByText('Patient Home')).toBeInTheDocument();
+  });
+
   it('redirects unauthorized role (patient accessing /admin) back to /patient', () => {
     render(
       <AuthContext.Provider value={patientAuth}>
@@ -64,9 +83,9 @@ describe('PatientDashboardPage & role-based route protection', () => {
             <Route
               path="/admin"
               element={
-                <ProtectedRoute allowedRoles={['admin']}>
+                <RoleBasedRoute allowedRoles={['admin']}>
                   <p>Admin Only</p>
-                </ProtectedRoute>
+                </RoleBasedRoute>
               }
             />
           </Routes>
@@ -153,7 +172,6 @@ describe('PatientDashboardPage & role-based route protection', () => {
     });
     expect(screen.getByText('Cardiac review')).toBeInTheDocument();
 
-    // Filter to Completed — appointment should disappear cleanly
     await user.click(screen.getByRole('tab', { name: 'Completed' }));
     expect(screen.getByText('No matching appointments')).toBeInTheDocument();
   });

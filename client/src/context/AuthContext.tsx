@@ -1,20 +1,17 @@
+import axios from 'axios';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { TOKEN_STORAGE_KEY } from '@/services/api';
 import { authService } from '@/services/authService';
 import type { AuthUser, LoginPayload, RegisterPayload } from '@/types/auth';
+import { extractApiErrorMessage } from '@/utils/errors';
 import { AuthContext, type AuthContextValue } from './authContextObject';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() =>
-    window.localStorage.getItem(TOKEN_STORAGE_KEY),
-  );
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [verifiedToken, setVerifiedToken] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
 
-  const isLoading = Boolean(token && verifiedToken !== token && !user);
-
+  // Always verify session against the backend HttpOnly cookie on initial load
   useEffect(() => {
-    if (!token || user) return;
     let cancelled = false;
 
     authService
@@ -22,59 +19,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((currentUser) => {
         if (!cancelled) {
           setUser(currentUser);
-          setVerifiedToken(token);
+          setSessionError(null);
         }
       })
-      .catch(() => {
+      .catch((error) => {
+        if (cancelled) return;
+        setUser(null);
+        // 401 simply means no active session; surface genuine network/server errors
+        if (axios.isAxiosError(error) && error.response?.status === 401) {
+          setSessionError(null);
+        } else {
+          setSessionError(extractApiErrorMessage(error, 'Unable to verify session'));
+        }
+      })
+      .finally(() => {
         if (!cancelled) {
-          window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-          setToken(null);
-          setUser(null);
-          setVerifiedToken(null);
+          setIsLoading(false);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [token, user]);
+  }, []);
 
   const login = useCallback(async (payload: LoginPayload): Promise<AuthUser> => {
-    const result = await authService.login(payload);
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, result.token);
-    setToken(result.token);
-    setUser(result.user);
-    setVerifiedToken(result.token);
-    return result.user;
+    const loggedInUser = await authService.login(payload);
+    setUser(loggedInUser);
+    setSessionError(null);
+    return loggedInUser;
   }, []);
 
   const register = useCallback(async (payload: RegisterPayload): Promise<AuthUser> => {
-    const result = await authService.register(payload);
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, result.token);
-    setToken(result.token);
-    setUser(result.user);
-    setVerifiedToken(result.token);
-    return result.user;
+    const registeredUser = await authService.register(payload);
+    setUser(registeredUser);
+    setSessionError(null);
+    return registeredUser;
   }, []);
 
-  const logout = useCallback(() => {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    setToken(null);
-    setUser(null);
-    setVerifiedToken(null);
+  const logout = useCallback(async (): Promise<void> => {
+    try {
+      await authService.logout();
+    } finally {
+      setUser(null);
+      setSessionError(null);
+    }
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      token,
-      isAuthenticated: Boolean(user && token),
+      isAuthenticated: Boolean(user),
       isLoading,
+      sessionError,
       login,
       register,
       logout,
     }),
-    [user, token, isLoading, login, register, logout],
+    [user, isLoading, sessionError, login, register, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

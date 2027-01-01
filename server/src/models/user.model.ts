@@ -9,6 +9,8 @@ export interface IUser {
   role: UserRole;
   phone?: string;
   dateOfBirth?: string;
+  isActive: boolean;
+  tokenVersion: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -61,6 +63,16 @@ const userSchema = new Schema<IUserDocument>(
         message: 'dateOfBirth must be a valid YYYY-MM-DD calendar date',
       },
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+      index: true,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   {
     timestamps: true,
@@ -68,6 +80,7 @@ const userSchema = new Schema<IUserDocument>(
       virtuals: true,
       transform(_doc, ret: Record<string, unknown>) {
         delete ret.password;
+        delete ret.tokenVersion;
         delete ret.__v;
         return ret;
       },
@@ -76,6 +89,7 @@ const userSchema = new Schema<IUserDocument>(
       virtuals: true,
       transform(_doc, ret: Record<string, unknown>) {
         delete ret.password;
+        delete ret.tokenVersion;
         delete ret.__v;
         return ret;
       },

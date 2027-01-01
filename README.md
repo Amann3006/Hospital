@@ -1,9 +1,9 @@
 # MediOrbit
 
-> Intelligent Hospital Care & Appointment Platform — Modular React Dashboards, Express API, Mongoose Schemas & Single-Command Production Deployment
+> Intelligent Hospital Care & Appointment Platform — Secure HTTP-Only JWT Cookies, RBAC, Modular React Dashboards & Single-Command Production Deployment
 
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions%20%2B%20MongoDB%207-5eead4?style=flat-square&labelColor=0a1124)](#github-actions-ci)
-[![Tests: 42 Passed](<https://img.shields.io/badge/tests-42%20passed%20(31%20server%20%2B%2011%20client)-6ee7b7?style=flat-square&labelColor=0a1124>)](#testing-instructions--results)
+[![Tests: 49 Passed](<https://img.shields.io/badge/tests-49%20passed%20(36%20server%20%2B%2013%20client)-6ee7b7?style=flat-square&labelColor=0a1124>)](#testing-instructions--results)
 [![Client: React 19 + Vite 6 + TS](https://img.shields.io/badge/client-React%2019%20%7C%20Vite%206%20%7C%20TS-99f6e4?style=flat-square&labelColor=0a1124)](#technology-stack)
 [![Server: Express 4 + Mongoose 8 + TS](https://img.shields.io/badge/server-Express%204%20%7C%20Mongoose%208%20%7C%20TS-99f6e4?style=flat-square&labelColor=0a1124)](#technology-stack)
 
@@ -11,218 +11,205 @@
 
 ## Project Overview
 
-**MediOrbit** is a production-oriented MERN hospital appointment platform featuring **three distinct role-based SaaS dashboards** (**Patient**, **Doctor**, and **Hospital Administrator**) built on a modular Express + TypeScript + MongoDB backend:
+**MediOrbit** is a production-minded MERN hospital appointment booking platform with three distinct role-based workspaces (**Patient**, **Doctor**, **Hospital Administrator**) secured by:
 
-- **Patient Portal:** Welcome header, stats overview, status mix bar, live appointment management (filter, reschedule, cancel), doctor discovery, live slot-verified quick booking modal, and care activity timeline.
-- **Doctor Workspace:** Today's consultation queue, full patient appointment list with Confirm/Complete/Cancel controls, interactive availability schedule manager (`availableDays`, `availableSlots`, accepting toggle), and daily activity feed.
-- **Admin Command Center:** Hospital-wide KPIs, department demand breakdown, doctor management table (add clinician + pause/activate), patient profiles table, and system-wide appointment monitoring.
-- **Single-Command Production Serving:** `npm run build && npm start` builds both apps and serves the compiled React SPA and `/api/*` endpoints from one Express server with SPA fallback and isolated API JSON `404` responses.
+- **HTTP-only JWT cookies** (zero tokens in `localStorage` or `sessionStorage`, zero JWTs in JSON bodies)
+- **Database-backed session verification** (`isActive` status & `tokenVersion` revocation checked on every request)
+- **Double-submit CSRF protection** (`mediorbit_csrf` cookie + `X-CSRF-Token` header verified via `crypto.timingSafeEqual`) + strict `Origin`/CORS allow-list
+- **Separate `authenticate` & `authorize` Express middleware** + **service-level ownership checks** (doctors can only access appointments assigned to their own `Doctor` profile; patients only their own records)
+- **Auth rate limiting** (`429 Too Many Requests` + `Retry-After`) and generic login failure messages
+- **Single-command production deployment** (`npm run build && npm start`)
 
 ---
 
-## Component Architecture
+## Authentication Flow Diagram
 
-```text
-client/src/
-├── components/
-│   ├── common/          # Button, StatusBadge, Modal (native <dialog>), EmptyState, Skeleton, ErrorBoundary, SearchInput
-│   ├── layout/          # DashboardShell, Sidebar, TopNav, UserProfileMenu, NotificationPanel, MobileNavDrawer
-│   ├── dashboard/       # DashboardHeader, StatCard, StatisticsGrid, DataTable (sticky headers), ActivityTimeline
-│   └── forms/           # InputField, SelectField, BookAppointmentModal, RescheduleModal
-├── features/
-│   ├── authentication/  # ProtectedRoute, RoleRedirect
-│   ├── appointments/    # AppointmentFilters, AppointmentCard, AppointmentSection
-│   ├── patient/         # StatusBreakdownBar, DoctorDiscoveryPanel
-│   ├── doctor/          # TodayScheduleList, AvailabilityManager
-│   └── admin/           # DepartmentBreakdown, DoctorManagementTable, PatientOverviewTable, CreateDoctorModal
-├── hooks/               # useAuth, useDebounce, useDashboardFilters
-├── context/             # authContextObject.ts + AuthContext.tsx
-├── services/            # api.ts (Axios + Bearer interceptor), authService, doctorService, appointmentService, dashboardService
-├── types/               # api, auth, doctor, appointment, dashboard
-├── utils/               # formatters, errors, navigation (role-specific nav items)
-├── pages/               # LoginPage, RegisterPage, PatientDashboardPage, DoctorDashboardPage, AdminDashboardPage, NotFoundPage
-├── styles/index.css     # Tailwind CSS v4 midnight-navy & soft-mint tokens
-├── test/                # Vitest + React Testing Library setup & 4 test suites
-├── App.tsx              # Clean route tree wrapped in ErrorBoundary + AuthProvider
-└── main.tsx
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser (React + Axios)
+  participant S as Express API
+  participant DB as MongoDB
+
+  Note over B,S: Session Restoration (App Load)
+  B->>S: GET /api/auth/me (withCredentials: true, HttpOnly cookie)
+  S->>S: Verify HS256 JWT, issuer, audience, exp
+  S->>DB: Fetch User (exists, isActive !== false, tokenVersion, fresh role)
+  DB-->>S: Active user record
+  S-->>B: 200 { user } (+ refreshes CSRF cookie if missing)
+
+  Note over B,S: Login / Register
+  B->>S: POST /api/auth/login (rate-limited, strict Zod validation)
+  S->>DB: Verify bcrypt hash & account active status
+  S->>S: Sign minimal JWT { sub, role, tv } (no PII/medical data)
+  S-->>B: 200 { user } + Set-Cookie: mediorbit_auth (HttpOnly) + mediorbit_csrf
+
+  Note over B,S: State-Changing Authenticated Request
+  B->>S: POST/PATCH/DELETE /api/* (Cookie + X-CSRF-Token + Origin)
+  S->>S: cors -> csrfProtect (Origin + timingSafeEqual) -> authenticate -> authorize -> ownership check
+  S-->>B: 200/201 JSON (or 401 / 403 / 409)
+
+  Note over B,S: Logout & Immediate Revocation
+  B->>S: POST /api/auth/logout (Cookie + X-CSRF-Token)
+  S->>DB: $inc user.tokenVersion (invalidates old JWT immediately)
+  S-->>B: 200 + Clear-Cookie (exact matching options)
 ```
 
 ---
 
-## Component Communication & State Management
+## Cookie, CSRF & CORS Configuration
 
-No Redux is used — state stays explicit, minimal, and predictable:
+| Setting    | `mediorbit_auth`                                                       | `mediorbit_csrf`                            |
+| ---------- | ---------------------------------------------------------------------- | ------------------------------------------- |
+| `httpOnly` | `true` (never readable by JS)                                          | `false` (echoed by Axios in `X-CSRF-Token`) |
+| `secure`   | `COOKIE_SECURE` (defaults `true` in `production`, `false` in dev/test) | Matches auth cookie                         |
+| `sameSite` | `'lax'`                                                                | `'lax'`                                     |
+| `path`     | `'/'`                                                                  | `'/'`                                       |
+| `domain`   | Only set if `COOKIE_DOMAIN` is configured                              | Matches auth cookie                         |
+| `maxAge`   | Derived from `JWT_EXPIRES_IN`                                          | Derived from `JWT_EXPIRES_IN`               |
 
-```text
-App (ErrorBoundary → BrowserRouter → AuthProvider [Context: user, token, login, register, logout])
- └── ProtectedRoute (checks isAuthenticated & allowedRoles)
-      └── DashboardShell (local UI state: activeSection, mobileMenuOpen)
-           ├── Sidebar / MobileNavDrawer  ← props: role, activeSection | callbacks: onSelectSection, onLogout
-           ├── TopNav → SearchInput, NotificationPanel, UserProfileMenu
-           └── Role Dashboard Page  [owns shared state: data, searchQuery, statusFilter, busyId, modal state]
-                ├── DashboardHeader        ← props: eyebrow, title, subtitle, action
-                ├── StatisticsGrid         ← props: stats[] → StatCard[]
-                ├── AppointmentSection     ← props: appointments, statusFilter | callbacks: onStatusFilterChange, onCancel, onReschedule, onStatusChange
-                │    ├── AppointmentFilters  (child → parent tab callback)
-                │    └── AppointmentCard[]   (child → parent action callbacks)
-                ├── ActivityTimeline       ← props: events[]
-                └── Modals (Book / Reschedule / CreateDoctor)  (child → parent onBooked/onCreated reload)
-```
-
-- **Context API (`AuthContext`):** Strictly for global session & role state shared across guards, header, sidebar, and Axios interceptors.
-- **Parent `useState` + Props:** Each dashboard page owns its search query, status filter, fetched payload, and modal toggles, passing only required slices to children.
-- **Child → Parent Callbacks:** All mutations/filters bubble cleanly via callback props (`onCancel`, `onReschedule`, `onStatusChange`, `onStatusFilterChange`, `onBookDoctor`, `onToggleAvailability`).
-- **Custom Hooks:** `useAuth`, `useDebounce` (prevents excessive filtering churn while typing), and `useDashboardFilters` keep components clean.
-- **Real Errors (No Fake Success):** Failed requests always display actionable error banners with Retry buttons — never fabricated success data.
+- **Clearing cookies:** `clearSessionCookies()` passes identical `{ httpOnly, secure, sameSite, path, domain? }` options so browsers delete them reliably.
+- **Refresh strategy note:** Expired access tokens are **never** reused as refresh tokens. MediOrbit uses a single bounded JWT session (`JWT_EXPIRES_IN`, default `1d`) with instant `tokenVersion` revocation on logout. A separate opaque hashed refresh-token rotation table is documented as a future enhancement.
+- **CORS:** Explicit allow-list via `CORS_ORIGIN` (`*` forbidden in `production`), `credentials: true`, `X-CSRF-Token` allowed, plus dynamic same-origin allowance so Express-served SPA assets load cleanly under `npm start`.
 
 ---
 
-## Tailwind Design System
+## Role Permissions Matrix
 
-Defined in `client/src/styles/index.css` (`@theme`):
-
-- **Surfaces:** `orbit-navy` (`#0a1124`), `orbit-surface` (`#111c38`), `orbit-elevated` (`#17264a`), `orbit-border` (`#24365f`)
-- **Primary Accents:** `orbit-mint` (`#5eead4`), `orbit-mint-soft` (`#99f6e4`)
-- **Semantic Status:** `orbit-success` (`#34d399`), `orbit-warning` (`#fbbf24`), `orbit-danger` (`#f87171`), `orbit-info` (`#38bdf8`)
-- **Typography & Focus:** `orbit-ice` (`#e8f1f8`), `orbit-muted` (`#94a9c9`), consistent `2px` mint `:focus-visible` outlines
-- **Accessibility:** Native `<dialog>` modals (`showModal()`, `closedby="any"`, `overscroll-behavior: contain` scroll containment), semantic `<table role="region">` sticky-header `DataTable`, labeled form controls, and ARIA tab lists.
-
----
-
-## Backend Integration & Role-Based APIs
-
-All dashboard UI views talk exclusively through `client/src/services/*.ts` (Axios base URL `VITE_API_BASE_URL || '/api'` with automatic `Authorization: Bearer <token>` interceptor):
-
-| Module       | Endpoints                                                                                                                                                                  |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Health       | `GET /api/health`                                                                                                                                                          |
-| Auth         | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`                                                                                                      |
-| Dashboards   | `GET /api/dashboard/patient`, `GET /api/dashboard/doctor`, `GET /api/dashboard/admin`                                                                                      |
-| Doctors      | `GET /api/doctors`, `GET /api/doctors/:id`, `GET /api/doctors/:id/availability?date=`, `PATCH /api/doctors/me/availability`, `POST /api/doctors`, `PATCH /api/doctors/:id` |
-| Patients     | `GET /api/patients/me`, `GET /api/patients/:patientId/appointments`                                                                                                        |
-| Appointments | `POST /api/appointments`, `GET /api/appointments/:id`, `PATCH /api/appointments/:id`, `PATCH /api/appointments/:id/cancel`                                                 |
-
-### Seeded Demo Accounts (`npm run seed`)
-
-All three demo roles share password **`MediOrbit123`** _(local development only — quick-fill buttons are provided on the Login screen)_:
-
-| Role        | Email                      | Dashboard  |
-| ----------- | -------------------------- | ---------- |
-| **Patient** | `aarav.mehta@example.com`  | `/patient` |
-| **Doctor**  | `ananya.rao@mediorbit.dev` | `/doctor`  |
-| **Admin**   | `admin@mediorbit.dev`      | `/admin`   |
+| Resource / Action                                      |              Patient               |                   Doctor                   |    Admin    |
+| ------------------------------------------------------ | :--------------------------------: | :----------------------------------------: | :---------: |
+| `POST /api/auth/register` _(always creates `patient`)_ |               Public               |                   Public                   |   Public    |
+| `GET /api/auth/me`, `POST /api/auth/logout`            |            Own session             |                Own session                 | Own session |
+| `GET /api/doctors`, `/:id`, `/:id/availability`        |               Public               |                   Public                   |   Public    |
+| `POST /api/appointments`                               |            Own booking             |                     —                      |      —      |
+| `GET /api/patients/:patientId/appointments`            |      Own only (`403` others)       |                     —                      |     All     |
+| `GET/PATCH /api/appointments/:id`                      | Own only (cannot confirm/complete) | Assigned doctor only (`403` other doctors) |     All     |
+| `PATCH /api/appointments/:id/cancel`                   |              Own only              |            Assigned doctor only            |     All     |
+| `PATCH /api/doctors/me/availability`                   |                 —                  |                Own profile                 |      —      |
+| `POST /api/doctors`, `PATCH /api/doctors/:id`          |                 —                  |                     —                      |   Allowed   |
+| `GET /api/dashboard/patient`                           |              Allowed               |                     —                      |   Allowed   |
+| `GET /api/dashboard/doctor`                            |                 —                  |                  Allowed                   |   Allowed   |
+| `GET /api/dashboard/admin`                             |                 —                  |                     —                      |   Allowed   |
 
 ---
 
-## Environment Variables
+## Backend & Frontend Auth Structure
 
-- **Server (`server/.env` from `server/.env.example`):** `NODE_ENV`, `PORT`, `MONGODB_URI`, `JWT_SECRET` (min 32 chars), `JWT_EXPIRES_IN`, `CORS_ORIGIN`, `BCRYPT_SALT_ROUNDS`, `JSON_BODY_LIMIT`. Resolved automatically via `import.meta.url` so `npm start` works from root.
-- **Client (`client/.env` from `client/.env.example`):** `VITE_API_BASE_URL=/api` (public) and `VITE_PROXY_TARGET=http://localhost:5000` (dev-only Vite proxy target). **Never put secrets in `client/.env`.**
-
----
-
-## Commands (Development, Production & Quality)
-
-Run all commands from `MediOrbit/`:
-
-```bash
-# 1. Install dependencies
-npm install && npm run install:all
-
-# 2. Seed realistic demo records into local MongoDB
-npm run seed
-
-# 3. Development (frontend :5173 + backend :5000 together via concurrently)
-npm run dev
-# Or independently:
-npm run client
-npm run server
-
-# 4. Production build & one-command single-server startup
-npm run build
-npm start          # Serves built React SPA AND /api/* from http://localhost:5000
-
-# 5. Verification suite
-npm run check-types
-npm run lint
-npm run test       # Server (31 tests) + Client (11 tests) = 42 tests
-npm run format:check
-```
+- **Backend (`server/src/`):**
+  - `config/cookie.ts` — centralized cookie options, duration parser, CSPRNG CSRF token generation, `issueSessionCookies`, `clearSessionCookies`
+  - `config/env.ts` — fail-fast Zod startup env validation (`COOKIE_SECURE`, `COOKIE_DOMAIN`, `AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS`)
+  - `utils/token.ts` — explicit `HS256`, `issuer: 'mediorbit-api'`, `audience: 'mediorbit-client'`, minimal claims `{ sub, role, tv }`
+  - `middleware/authenticate.ts` — reads HttpOnly cookie, verifies JWT, queries MongoDB for existence/`isActive`/`tokenVersion`/current role
+  - `middleware/authorize.ts` — reusable RBAC role guard (`401` unauth / `403` forbidden)
+  - `middleware/csrfProtect.ts` — Origin validation + `timingSafeEqual` double-submit CSRF verification
+  - `middleware/rateLimitAuth.ts` — sliding-window rate limiter on `/login` and `/register` (`429` + `Retry-After`)
+  - `services/auth.service.ts`, `controllers/auth.controller.ts`, `routes/auth.routes.ts`
+- **Frontend (`client/src/`):**
+  - `services/api.ts` — Axios with `withCredentials: true` and automatic `X-CSRF-Token` header on mutations; **zero** `localStorage`/`sessionStorage` usage
+  - `context/AuthContext.tsx` + `context/authContextObject.ts` + `hooks/useAuth.ts` — calls `/api/auth/me` on mount, exposes `user`, `isAuthenticated`, `isLoading`, `sessionError`, `login`, `register`, `logout`
+  - `features/authentication/` — `ProtectedRoute`, `PublicRoute`, `RoleBasedRoute`, `RoleRedirect`
+  - `pages/LoginPage.tsx` — show/hide password toggle, validation, loading & error states
+  - `pages/RegisterPage.tsx` — confirm password, live 5-step password strength meter, **no public role selector**
 
 ---
 
-## Production Notes & Key Fixes
+## Security Audit Findings & Fixes
 
-- **Same-origin CORS + SPA serving:** `server/src/app.ts` allows same-origin requests matching `req.protocol + '://' + req.get('host')` so `<script crossorigin>` and `<link crossorigin>` assets load cleanly from Express while keeping strict `CORS_ORIGIN` enforcement on cross-origin `/api` calls.
-- **HTTP-friendly local production CSP:** `helmet` keeps full Content-Security-Policy protection with `upgrade-insecure-requests: null` so local HTTP production testing via `npm start` works without forcing broken HTTPS asset upgrades.
-- **API 404 isolation:** Unknown `/api/*` paths return JSON `404` and never fall through to `index.html`; unknown browser paths return the SPA `index.html`.
-- **Docker Compose:** `docker compose --env-file .env.docker up --build -d` (via `npm run setup`) starts `mongo:7` with healthchecks and persistent volume `mediorbit_mongo_data` before launching the server.
+| #   | Severity   | Finding                                                               | Resolution                                                                                                                 |
+| --- | ---------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **High**   | JWT stored in `localStorage` & sent as Bearer header (XSS exposure)   | Migrated to HttpOnly cookies + `withCredentials: true`; verified zero Web Storage references                               |
+| 2   | **High**   | Any `doctor` could view/edit/cancel another doctor's appointments     | Updated `ensureCanAccessAppointment()` to verify `doctorProfile._id === appointment.doctor`                                |
+| 3   | **High**   | `authenticate` trusted decoded JWT without checking DB state          | Queries `UserModel` on every request for existence, `isActive !== false`, `tokenVersion`, and fresh DB role                |
+| 4   | **Medium** | `jwt.verify()` did not restrict algorithm, issuer, or audience        | Enforced `HS256`, `issuer: 'mediorbit-api'`, `audience: 'mediorbit-client'`, strict `{ sub, role, tv }` claim checks       |
+| 5   | **Medium** | Missing CSRF protection for cookie-authenticated mutations            | Added `csrfProtect` (Origin check + `crypto.timingSafeEqual` double-submit token)                                          |
+| 6   | **Medium** | Missing logout revocation & brute-force rate limiting                 | Added `POST /api/auth/logout` (`$inc tokenVersion` + matching `clearCookie`) and `authRateLimiter` (`429` + `Retry-After`) |
+| 7   | **Medium** | Pre-existing MongoDB user documents lacked `isActive`/`tokenVersion`  | Handled `user.isActive === false` and `user.tokenVersion ?? 0` safely; updated `seed.ts`                                   |
+| 8   | **Low**    | Combined `auth.ts` middleware; missing `PublicRoute`/`RoleBasedRoute` | Split into `authenticate.ts` & `authorize.ts`; added dedicated `PublicRoute` & `RoleBasedRoute`                            |
+
+---
+
+## Environment Variables (`server/.env.example`)
+
+| Variable                    | Example                               | Purpose                                                 |
+| --------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| `NODE_ENV`                  | `development`                         | `development \| test \| production`                     |
+| `PORT`                      | `5000`                                | Express port                                            |
+| `MONGODB_URI`               | `mongodb://127.0.0.1:27017/mediorbit` | MongoDB URI                                             |
+| `JWT_SECRET`                | _(random 64-hex string)_              | Min 32 chars; placeholder rejected                      |
+| `JWT_EXPIRES_IN`            | `1d`                                  | JWT & cookie lifetime                                   |
+| `CORS_ORIGIN`               | `http://localhost:5173`               | Explicit origin allow-list (`*` forbidden in prod)      |
+| `COOKIE_SECURE`             | `true` (default in prod)              | Set `false` **only** for local HTTP `npm start` preview |
+| `COOKIE_DOMAIN`             | _(optional)_                          | Omit for host-only cookies                              |
+| `AUTH_RATE_LIMIT_MAX`       | `10`                                  | Max auth attempts per window                            |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000`                              | Rate limit window (`15 min`)                            |
+| `BCRYPT_SALT_ROUNDS`        | `10`                                  | bcrypt cost factor                                      |
+| `JSON_BODY_LIMIT`           | `100kb`                               | Request JSON size limit                                 |
 
 ---
 
 ## Testing Instructions & Results
 
-Verified on **2026-12-31**:
+```bash
+npm run check-types
+npm run lint
+npm run test
+npm run build
+```
 
-| Check                                                      | Result                                                                          |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `npm run check-types` (`server` + `client`)                | **Exit `0`**                                                                    |
-| `npm run lint` (`server` + `client`)                       | **Exit `0`** (0 errors, 0 warnings)                                             |
-| `npm run test` — **Server** (`vitest run`)                 | **9/9 files, 31/31 tests passed** (`28.19 s`)                                   |
-| `npm run test` — **Client** (`vitest run`)                 | **4/4 files, 11/11 tests passed** (`9.77 s`)                                    |
-| Live Vite `/api/health` proxy                              | **`200`** `{ success: true, data: { status: "ok", database: "connected" } }`    |
-| Production `npm start` (`/` & `/patient` & `/api/missing`) | `/` **`200`**, `/patient` **`200`** (SPA), `/api/does-not-exist` **`404`** JSON |
-| All 3 live dashboard APIs (seeded local MongoDB)           | Patient **`true`**, Doctor **`true`**, Admin **`true`**                         |
+Verified on **2027-01-01**:
 
-**Client test suites:**
-
-- `src/test/DashboardComponents.test.tsx` (4): `StatisticsGrid`, `StatusBadge`, `DataTable` accessible region + empty fallback, `Sidebar` role switching & logout callback, `EmptyState`
-- `src/test/AppointmentSection.test.tsx` (2): filter tab callbacks, patient cancel/reschedule callbacks, doctor confirm control, empty state
-- `src/test/PatientDashboard.test.tsx` (4): unauthenticated redirect to `/login`, unauthorized role redirect (`/admin` → `/patient`), API error state + Retry button, loaded data + interactive tab filtering
-- `src/test/AuthForms.test.tsx` (1): client-side validation blocks invalid registration submission
-
----
-
-## Performance Benchmarks (Actual Measured)
-
-**Environment:** Windows (`win32` `10.0.26300`, `x64`), 11th Gen Intel Core i5-11400H (12 cores), `16.89 GB` RAM, Node `v24.15.0`, npm `12.0.1`, local MongoDB `127.0.0.1:27017`.
-
-| Metric                                                     |             Measured Time | Notes                                                                             |
-| ---------------------------------------------------------- | ------------------------: | --------------------------------------------------------------------------------- |
-| Frontend dev startup (`vite`)                              |   **1.10 s** (`1,098 ms`) | Vite ready log: `937 ms` (`http://localhost:5173/`)                               |
-| Backend startup (independent `node server/dist/server.js`) |   **1.98 s** (`1,978 ms`) | Express + MongoDB connect log: `45.6 ms`                                          |
-| Combined dev startup (`npm run dev` via `concurrently`)    |   **6.92 s** (`6,916 ms`) | Phase 3 dual HTTP `200` verification (`client`: `6,629 ms`, `server`: `6,916 ms`) |
-| Frontend production build (`tsc -b && vite build`)         |   **9.53 s** (`9,530 ms`) | Vite bundle: `4.87 s`; JS `408.83 kB` (gzip `126.32 kB`), CSS `43.65 kB`          |
-| Backend production build (`tsc -p tsconfig.json`)          |   **3.81 s** (`3,814 ms`) | Compiled cleanly to `server/dist/`                                                |
-| Total production build (`npm run build`)                   | **13.35 s** (`13,345 ms`) | Client + server sequential                                                        |
-| Production server startup (`npm start`, SPA + `/api`)      |   **3.65 s** (`3,645 ms`) | Express + MongoDB internal log: `43.2 ms`                                         |
-
-_(Method: PowerShell `System.Diagnostics.Stopwatch` wrapping process/build commands and polling HTTP endpoints until first `200`. Prior DB/schema/query micro-benchmarks remain reproducible via `npm --prefix server run benchmark`.)_
+- **`npm run check-types` (`server` + `client`):** Exit `0`
+- **`npm run lint` (`server` + `client`):** Exit `0` (0 errors, 0 warnings)
+- **`npm run test`:** **49/49 tests passed**
+  - **Server (`vitest run`):** **10/10 files, 36/36 passed** (`30.16 s`) — including `security.test.ts` (expired/malformed/wrong-issuer JWT, missing/bad CSRF, disallowed Origin, rate limit `429`, disabled account `403`, cross-doctor access `403`, patient/doctor attempting admin `403`)
+  - **Client (`vitest run`):** **4/4 files, 13/13 passed** (`12.30 s`) — including `ProtectedRoute`, `PublicRoute`, `RoleBasedRoute`, show/hide password toggle, password strength meter, confirm password mismatch
+- **Live production HTTP-only cookie probe (`COOKIE_SECURE=false NODE_ENV=production npm start`):**
+  ```json
+  {
+    "rootStatus": 200,
+    "loginStatus": 200,
+    "hasTokenInBody": false,
+    "hasHttpOnlyAuthCookie": true,
+    "meRestoreStatus": 200,
+    "missingCsrfStatus": 403,
+    "logoutStatus": 200,
+    "replayAfterLogoutStatus": 401
+  }
+  ```
 
 ---
 
-## Screenshots
+## Performance Measurements (Actual)
 
-Local captures generated during verification _(excluded from Git via `.gitignore`)_:
+**Environment:** Windows (`win32` `10.0.26300`, `x64`), 11th Gen Intel Core i5-11400H (12 cores), `16.89 GB` RAM, Node `v24.15.0`, `NODE_ENV=production`, `bcrypt` cost=10, local in-memory MongoDB `8.3.16`.
 
-- `docs/screenshots/01-frontend-foundation.png` — Initial foundation screen
-- `docs/screenshots/02-backend-health-api.png` — Live `/api/health` capture
-- `docs/screenshots/03-login-portal.png` — Production Login portal (`1440×900`, `305,431` bytes, served by Express)
+- **Production startup (benchmark script, DB + index sync + listen):** **`915.77 ms`** _(local already-running MongoDB `npm start`: **`67.8 ms`**)_
+- **Single-shot `POST /api/auth/register`:** **`160.51 ms`** wall / **`116.57 ms`** middleware (`X-Response-Time-Ms`)
+- **Test execution:** Server `30.16 s` (36 tests), Client `12.30 s` (13 tests)
+
+| Endpoint                                            | Samples | Avg Wall (ms) | Min–Max (ms) | Avg `X-Response-Time-Ms` |
+| --------------------------------------------------- | ------: | ------------: | -----------: | -----------------------: |
+| `GET /api/health` (unauthenticated baseline)        |      20 |      **1.49** |    0.92–2.53 |                 **0.19** |
+| `GET /api/auth/me` (cookie JWT + DB check)          |      20 |      **4.17** |    2.91–8.07 |                 **3.13** |
+| `POST /api/auth/login` (`bcrypt` cost=10 + cookies) |      10 |     **64.74** |  61.04–66.79 |                **63.31** |
+| `POST /api/auth/logout` (missing CSRF → `403`)      |      20 |      **1.05** |    0.66–4.36 |                 **0.20** |
+
+> **Auth middleware overhead:** `GET /api/auth/me` averages `3.13 ms` vs `0.19 ms` unauthenticated baseline (~**`2.94 ms`** for JWT verification + live MongoDB `isActive`/`tokenVersion` lookup).
 
 ---
 
-## GitHub Actions CI
+## One-Command Development & Production
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every `push` and `pull_request` to `main`:
+```bash
+# Development (frontend :5173 + backend :5000)
+npm run dev
 
-- **`server` job (`mongo:7` service):** `npm ci` → `typecheck` → `lint` → `build` → `npm test`
-- **`client` job:** `npm ci` → `typecheck` → `lint` → `npm test` → `build`
+# Seed demo accounts (password: MediOrbit123)
+npm run seed
 
----
+# Production build & single-server startup
+npm run build
+COOKIE_SECURE=false npm start   # PowerShell: $env:COOKIE_SECURE="false"; npm start
+```
 
-## Design Decisions & Trade-offs
-
-- **Context API only for auth, props/callbacks everywhere else:** Keeps data flow easy to reason about and test without Redux boilerplate.
-- **Native `<dialog>` modals & semantic sticky `DataTable`:** Better keyboard/screen-reader accessibility with zero external UI component library overhead.
-- **Single-server Express SPA deployment:** Simplifies local production execution (`npm run build && npm start`) to one command and avoids cross-origin config in production.
-- **Known follow-ups:** Add rate limiting on `/api/auth/*`, review 3 transitive `server` `npm audit` advisories, execute live `docker compose up --build` once Docker Desktop engine is started, and add E2E Playwright specs.
+_(In real HTTPS production behind TLS, leave `COOKIE_SECURE` unset so it defaults to `true`. Local `docs/` PDF/screenshots and `.env*` files remain excluded from Git via `.gitignore`.)_

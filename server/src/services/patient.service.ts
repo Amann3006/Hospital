@@ -1,7 +1,7 @@
 import { AppointmentModel, type IAppointmentDocument } from '../models/appointment.model.js';
 import { UserModel } from '../models/user.model.js';
 import { ForbiddenError, NotFoundError } from '../utils/AppError.js';
-import type { AuthTokenPayload } from '../utils/token.js';
+import type { AuthenticatedUser } from '../utils/token.js';
 import type { PatientAppointmentsQuery } from '../validators/patient.validator.js';
 
 export async function getPatientProfile(patientId: string) {
@@ -22,7 +22,7 @@ export async function getPatientProfile(patientId: string) {
 
 export async function getPatientAppointments(
   patientId: string,
-  caller: AuthTokenPayload,
+  caller: AuthenticatedUser,
   query: PatientAppointmentsQuery,
 ): Promise<IAppointmentDocument[]> {
   if (caller.role !== 'admin' && caller.sub !== patientId) {

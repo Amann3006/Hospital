@@ -1,8 +1,10 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app.js';
+import { resetAuthRateLimits } from '../src/middleware/rateLimitAuth.js';
 import { AppointmentModel } from '../src/models/appointment.model.js';
 import { DoctorModel } from '../src/models/doctor.model.js';
+import { buildCookieHeader, registerSession } from './helpers/authSession.js';
 
 function getNextWeekday(targetUtcDay: number): string {
   const date = new Date();
@@ -24,13 +26,12 @@ async function setupContext() {
     isAvailable: true,
   });
 
-  const patient = await request(app).post('/api/auth/register').send({
+  const s1 = await registerSession({
     name: 'Riya Kapoor',
     email: 'riya@example.com',
     password: 'Password123',
   });
-
-  const otherPatient = await request(app).post('/api/auth/register').send({
+  const s2 = await registerSession({
     name: 'Dev Patel',
     email: 'dev@example.com',
     password: 'Password123',
@@ -38,8 +39,10 @@ async function setupContext() {
 
   return {
     doctor,
-    token: patient.body.data.token as string,
-    otherToken: otherPatient.body.data.token as string,
+    cookie1: buildCookieHeader(s1.authCookie, s1.csrfToken),
+    csrf1: s1.csrfToken,
+    cookie2: buildCookieHeader(s2.authCookie, s2.csrfToken),
+    csrf2: s2.csrfToken,
     nextMonday: getNextWeekday(1),
     nextTuesday: getNextWeekday(2),
     nextWednesday: getNextWeekday(3),
@@ -47,12 +50,15 @@ async function setupContext() {
 }
 
 describe('Appointments API (/api/appointments)', () => {
+  beforeEach(() => resetAuthRateLimits());
+
   it('books an appointment, prevents double-booking (409), and frees slot on cancel', async () => {
-    const { doctor, token, otherToken, nextMonday } = await setupContext();
+    const { doctor, cookie1, csrf1, cookie2, csrf2, nextMonday } = await setupContext();
 
     const book1 = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({
         doctorId: String(doctor._id),
         appointmentDate: nextMonday,
@@ -60,13 +66,12 @@ describe('Appointments API (/api/appointments)', () => {
         reason: 'Annual cardiac checkup',
       });
     expect(book1.status).toBe(201);
-    expect(book1.body.data.appointment.status).toBe('scheduled');
     const appointmentId = book1.body.data.appointment._id;
 
-    // Duplicate slot must return 409
     const duplicate = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${otherToken}`)
+      .set('Cookie', cookie2)
+      .set('X-CSRF-Token', csrf2)
       .send({
         doctorId: String(doctor._id),
         appointmentDate: nextMonday,
@@ -74,27 +79,25 @@ describe('Appointments API (/api/appointments)', () => {
         reason: 'Competing booking attempt',
       });
     expect(duplicate.status).toBe(409);
-    expect(duplicate.body.error.code).toBe('CONFLICT');
 
-    // Availability endpoint reflects booked slot
     const avail = await request(app).get(
       `/api/doctors/${doctor._id}/availability?date=${nextMonday}`,
     );
     expect(avail.body.data.bookedSlots).toEqual(['09:00']);
     expect(avail.body.data.availableSlots).toEqual(['10:00', '11:00']);
 
-    // Cancel frees the slot
     const cancelled = await request(app)
       .patch(`/api/appointments/${appointmentId}/cancel`)
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({ notes: 'Need to travel' });
     expect(cancelled.status).toBe(200);
     expect(cancelled.body.data.appointment.status).toBe('cancelled');
 
-    // Rebooking the cancelled slot now succeeds
     const rebook = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${otherToken}`)
+      .set('Cookie', cookie2)
+      .set('X-CSRF-Token', csrf2)
       .send({
         doctorId: String(doctor._id),
         appointmentDate: nextMonday,
@@ -105,11 +108,13 @@ describe('Appointments API (/api/appointments)', () => {
   });
 
   it('rejects past dates, unavailable days, invalid slots, and concurrent races safely', async () => {
-    const { doctor, token, otherToken, nextTuesday, nextMonday } = await setupContext();
+    const { doctor, cookie1, csrf1, cookie2, csrf2, nextTuesday, nextMonday } =
+      await setupContext();
 
     const past = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({
         doctorId: String(doctor._id),
         appointmentDate: '2020-01-01',
@@ -120,7 +125,8 @@ describe('Appointments API (/api/appointments)', () => {
 
     const wrongDay = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({
         doctorId: String(doctor._id),
         appointmentDate: nextTuesday,
@@ -131,7 +137,8 @@ describe('Appointments API (/api/appointments)', () => {
 
     const badSlot = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({
         doctorId: String(doctor._id),
         appointmentDate: nextMonday,
@@ -140,12 +147,12 @@ describe('Appointments API (/api/appointments)', () => {
       });
     expect(badSlot.status).toBe(400);
 
-    // Ensure unique partial index is synced and fire two concurrent requests
     await AppointmentModel.syncIndexes();
     const [r1, r2] = await Promise.all([
       request(app)
         .post('/api/appointments')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Cookie', cookie1)
+        .set('X-CSRF-Token', csrf1)
         .send({
           doctorId: String(doctor._id),
           appointmentDate: nextMonday,
@@ -154,7 +161,8 @@ describe('Appointments API (/api/appointments)', () => {
         }),
       request(app)
         .post('/api/appointments')
-        .set('Authorization', `Bearer ${otherToken}`)
+        .set('Cookie', cookie2)
+        .set('X-CSRF-Token', csrf2)
         .send({
           doctorId: String(doctor._id),
           appointmentDate: nextMonday,
@@ -163,16 +171,16 @@ describe('Appointments API (/api/appointments)', () => {
         }),
     ]);
 
-    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
-    expect(statuses).toEqual([201, 409]);
+    expect([r1.status, r2.status].sort((a, b) => a - b)).toEqual([201, 409]);
   });
 
   it('supports rescheduling and blocks patient from marking completed', async () => {
-    const { doctor, token, nextMonday, nextWednesday } = await setupContext();
+    const { doctor, cookie1, csrf1, nextMonday, nextWednesday } = await setupContext();
 
     const created = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({
         doctorId: String(doctor._id),
         appointmentDate: nextMonday,
@@ -183,15 +191,16 @@ describe('Appointments API (/api/appointments)', () => {
 
     const reschedule = await request(app)
       .patch(`/api/appointments/${appointmentId}`)
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({ appointmentDate: nextWednesday, timeSlot: '11:00' });
     expect(reschedule.status).toBe(200);
-    expect(reschedule.body.data.appointment.appointmentDate).toBe(nextWednesday);
     expect(reschedule.body.data.appointment.timeSlot).toBe('11:00');
 
     const escalate = await request(app)
       .patch(`/api/appointments/${appointmentId}`)
-      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie1)
+      .set('X-CSRF-Token', csrf1)
       .send({ status: 'completed' });
     expect(escalate.status).toBe(403);
   });

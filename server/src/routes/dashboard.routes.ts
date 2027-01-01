@@ -4,7 +4,8 @@ import {
   doctorDashboard,
   patientDashboard,
 } from '../controllers/dashboard.controller.js';
-import { authenticate, authorize } from '../middleware/auth.js';
+import { authenticate } from '../middleware/authenticate.js';
+import { authorize } from '../middleware/authorize.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 export const dashboardRouter = Router();

@@ -11,20 +11,34 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../utils/AppError.js';
-import type { AuthTokenPayload } from '../utils/token.js';
+import type { AuthenticatedUser } from '../utils/token.js';
 import type {
   CreateAppointmentInput,
   UpdateAppointmentInput,
 } from '../validators/appointment.validator.js';
 import { getWeekdayName } from './doctor.service.js';
 
-function ensureCanAccessAppointment(
+async function ensureCanAccessAppointment(
   appointment: IAppointmentDocument,
-  caller: AuthTokenPayload,
-): void {
-  if (caller.role === 'admin' || caller.role === 'doctor') {
+  caller: AuthenticatedUser,
+): Promise<void> {
+  if (caller.role === 'admin') {
     return;
   }
+
+  if (caller.role === 'doctor') {
+    const doctorProfile = await DoctorModel.findOne({ userId: caller.sub }).select('_id').lean();
+    const apptDoctorId =
+      appointment.doctor && typeof appointment.doctor === 'object' && '_id' in appointment.doctor
+        ? String((appointment.doctor as { _id: unknown })._id)
+        : String(appointment.doctor);
+
+    if (!doctorProfile || String(doctorProfile._id) !== apptDoctorId) {
+      throw new ForbiddenError('Doctors can only access appointments assigned to them');
+    }
+    return;
+  }
+
   if (String(appointment.patient) !== caller.sub) {
     throw new ForbiddenError('You do not have permission to access this appointment');
   }
@@ -102,7 +116,7 @@ export async function createAppointment(
 
 export async function getAppointmentById(
   appointmentId: string,
-  caller: AuthTokenPayload,
+  caller: AuthenticatedUser,
 ): Promise<IAppointmentDocument> {
   const appointment = await AppointmentModel.findById(appointmentId)
     .populate('doctor', 'name specialization department consultationFee')
@@ -112,13 +126,13 @@ export async function getAppointmentById(
     throw new NotFoundError('Appointment not found');
   }
 
-  ensureCanAccessAppointment(appointment, caller);
+  await ensureCanAccessAppointment(appointment, caller);
   return appointment;
 }
 
 export async function updateAppointment(
   appointmentId: string,
-  caller: AuthTokenPayload,
+  caller: AuthenticatedUser,
   input: UpdateAppointmentInput,
 ): Promise<IAppointmentDocument> {
   const appointment = await AppointmentModel.findById(appointmentId).exec();
@@ -126,7 +140,7 @@ export async function updateAppointment(
     throw new NotFoundError('Appointment not found');
   }
 
-  ensureCanAccessAppointment(appointment, caller);
+  await ensureCanAccessAppointment(appointment, caller);
 
   if (appointment.status === 'cancelled' || appointment.status === 'completed') {
     throw new ConflictError(`Cannot modify an appointment that is already ${appointment.status}`);
@@ -190,7 +204,7 @@ export async function updateAppointment(
 
 export async function cancelAppointment(
   appointmentId: string,
-  caller: AuthTokenPayload,
+  caller: AuthenticatedUser,
   notes?: string,
 ): Promise<IAppointmentDocument> {
   const appointment = await AppointmentModel.findById(appointmentId).exec();
@@ -198,7 +212,7 @@ export async function cancelAppointment(
     throw new NotFoundError('Appointment not found');
   }
 
-  ensureCanAccessAppointment(appointment, caller);
+  await ensureCanAccessAppointment(appointment, caller);
 
   if (appointment.status === 'cancelled') {
     throw new ConflictError('Appointment is already cancelled');

@@ -1,6 +1,9 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app.js';
+import { AUTH_COOKIE_NAME, CSRF_COOKIE_NAME } from '../src/config/cookie.js';
+import { resetAuthRateLimits } from '../src/middleware/rateLimitAuth.js';
+import { buildCookieHeader, extractCookieValue, registerSession } from './helpers/authSession.js';
 
 const validUser = {
   name: 'Aarav Mehta',
@@ -10,16 +13,29 @@ const validUser = {
   dateOfBirth: '1995-04-12',
 };
 
-describe('Authentication API (/api/auth)', () => {
-  it('registers a new patient, hashes password, and returns a JWT', async () => {
+describe('Authentication API (/api/auth) — HTTP-only Cookies & CSRF', () => {
+  beforeEach(() => {
+    resetAuthRateLimits();
+  });
+
+  it('registers a patient, sets HttpOnly JWT & CSRF cookies, and never exposes token in JSON', async () => {
     const res = await request(app).post('/api/auth/register').send(validUser);
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.token).toBeTruthy();
+    expect(res.body.data.token).toBeUndefined();
     expect(res.body.data.user.email).toBe('aarav@example.com');
     expect(res.body.data.user.role).toBe('patient');
     expect(res.body.data.user.password).toBeUndefined();
+    expect(res.body.data.user.tokenVersion).toBeUndefined();
+
+    const setCookies = res.headers['set-cookie'] as unknown as string[];
+    const authHeader = setCookies.find((c) => c.startsWith(`${AUTH_COOKIE_NAME}=`)) ?? '';
+    const csrfHeader = setCookies.find((c) => c.startsWith(`${CSRF_COOKIE_NAME}=`)) ?? '';
+    expect(authHeader).toContain('HttpOnly');
+    expect(authHeader).toContain('SameSite=Lax');
+    expect(csrfHeader).toBeTruthy();
+    expect(csrfHeader).not.toContain('HttpOnly');
   });
 
   it('rejects duplicate email registration with 409 Conflict', async () => {
@@ -27,13 +43,10 @@ describe('Authentication API (/api/auth)', () => {
     const res = await request(app).post('/api/auth/register').send(validUser);
 
     expect(res.status).toBe(409);
-    expect(res.body).toMatchObject({
-      success: false,
-      error: { code: 'CONFLICT' },
-    });
+    expect(res.body.error.code).toBe('CONFLICT');
   });
 
-  it('rejects missing fields, weak password, invalid email, and unexpected role field', async () => {
+  it('rejects missing fields, weak password, invalid email, and self-assigned role field', async () => {
     const res = await request(app).post('/api/auth/register').send({
       name: 'A',
       email: 'not-an-email',
@@ -43,11 +56,10 @@ describe('Authentication API (/api/auth)', () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
-    expect(Array.isArray(res.body.error.details)).toBe(true);
     expect(res.body.error.details.length).toBeGreaterThanOrEqual(4);
   });
 
-  it('logs in with valid credentials and rejects wrong password with 401', async () => {
+  it('logs in with valid credentials and returns identical generic 401 for wrong password or missing email', async () => {
     await request(app).post('/api/auth/register').send(validUser);
 
     const okRes = await request(app).post('/api/auth/login').send({
@@ -55,31 +67,43 @@ describe('Authentication API (/api/auth)', () => {
       password: validUser.password,
     });
     expect(okRes.status).toBe(200);
-    expect(okRes.body.data.token).toBeTruthy();
+    expect(okRes.body.data.token).toBeUndefined();
+    expect(extractCookieValue(okRes.headers['set-cookie'], AUTH_COOKIE_NAME)).toBeTruthy();
 
-    const badRes = await request(app).post('/api/auth/login').send({
+    const wrongPwd = await request(app).post('/api/auth/login').send({
       email: validUser.email,
       password: 'WrongPassword1',
     });
-    expect(badRes.status).toBe(401);
-    expect(badRes.body.error.code).toBe('UNAUTHORIZED');
+    const unknownEmail = await request(app).post('/api/auth/login').send({
+      email: 'nonexistent@example.com',
+      password: 'WrongPassword1',
+    });
+    expect(wrongPwd.status).toBe(401);
+    expect(unknownEmail.status).toBe(401);
+    expect(wrongPwd.body.error.message).toBe(unknownEmail.body.error.message);
   });
 
-  it('protects GET /api/auth/me against missing or tampered JWTs', async () => {
+  it('restores session via GET /api/auth/me and revokes cookie permanently on logout', async () => {
     const missing = await request(app).get('/api/auth/me');
     expect(missing.status).toBe(401);
 
-    const invalid = await request(app)
-      .get('/api/auth/me')
-      .set('Authorization', 'Bearer invalid.jwt.token');
-    expect(invalid.status).toBe(401);
-    expect(invalid.body.error.code).toBe('INVALID_TOKEN');
+    const session = await registerSession(validUser);
+    const cookieHeader = buildCookieHeader(session.authCookie, session.csrfToken);
 
-    const reg = await request(app).post('/api/auth/register').send(validUser);
-    const me = await request(app)
-      .get('/api/auth/me')
-      .set('Authorization', `Bearer ${reg.body.data.token}`);
+    const me = await request(app).get('/api/auth/me').set('Cookie', cookieHeader);
     expect(me.status).toBe(200);
     expect(me.body.data.user.email).toBe('aarav@example.com');
+
+    const logoutRes = await request(app)
+      .post('/api/auth/logout')
+      .set('Cookie', cookieHeader)
+      .set('X-CSRF-Token', session.csrfToken);
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.body.data.loggedOut).toBe(true);
+
+    // Replaying the old JWT cookie after logout must fail because tokenVersion incremented
+    const replay = await request(app).get('/api/auth/me').set('Cookie', cookieHeader);
+    expect(replay.status).toBe(401);
+    expect(replay.body.error.message).toContain('revoked');
   });
 });

@@ -5,7 +5,7 @@ import {
   getAppointment,
   modifyAppointment,
 } from '../controllers/appointment.controller.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate } from '../middleware/authenticate.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import {

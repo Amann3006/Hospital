@@ -3,17 +3,21 @@ import type { AuthResult, AuthUser, LoginPayload, RegisterPayload } from '@/type
 import { apiClient } from './api';
 
 export const authService = {
-  async register(payload: RegisterPayload): Promise<AuthResult> {
+  async register(payload: RegisterPayload): Promise<AuthUser> {
     const { data } = await apiClient.post<ApiSuccessResponse<AuthResult>>(
       '/auth/register',
       payload,
     );
-    return data.data;
+    return data.data.user;
   },
 
-  async login(payload: LoginPayload): Promise<AuthResult> {
+  async login(payload: LoginPayload): Promise<AuthUser> {
     const { data } = await apiClient.post<ApiSuccessResponse<AuthResult>>('/auth/login', payload);
-    return data.data;
+    return data.data.user;
+  },
+
+  async logout(): Promise<void> {
+    await apiClient.post('/auth/logout');
   },
 
   async getCurrentUser(): Promise<AuthUser> {

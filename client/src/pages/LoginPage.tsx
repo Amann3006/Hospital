@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Activity, ShieldCheck, Stethoscope, User } from 'lucide-react';
+import { Activity, Eye, EyeOff, ShieldCheck, Stethoscope, User } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/common/Button';
 import { InputField } from '@/components/forms/InputField';
@@ -14,15 +14,21 @@ const DEMO_ACCOUNTS = [
 ];
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, sessionError } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!email.trim() || !password) {
+      setError('Please enter both your email address and password.');
+      return;
+    }
+
     setSubmitting(true);
     setError('');
     try {
@@ -48,8 +54,8 @@ export function LoginPage() {
               Coordinated hospital care, <span className="text-orbit-mint">reimagined.</span>
             </h1>
             <p className="mt-4 text-sm leading-relaxed text-orbit-muted">
-              One unified platform connecting patients, clinicians, and hospital administrators with
-              live slot verification and role-based workspaces.
+              Secured with HTTP-only JWT cookies, CSRF protection, and strict role-based access
+              control across Patient, Doctor, and Admin workspaces.
             </p>
           </div>
 
@@ -86,7 +92,7 @@ export function LoginPage() {
             Access your Patient, Doctor, or Administrator dashboard.
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
             <InputField
               label="Email Address"
               type="email"
@@ -96,22 +102,38 @@ export function LoginPage() {
               autoComplete="email"
               required
             />
-            <InputField
-              label="Password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              autoComplete="current-password"
-              required
-            />
 
-            {error && (
+            <div className="relative">
+              <InputField
+                label="Password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                autoComplete="current-password"
+                className="pr-10"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-[31px] text-orbit-muted transition hover:text-orbit-ice cursor-pointer"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            {(error || sessionError) && (
               <p
                 role="alert"
                 className="rounded-xl border border-orbit-danger/40 bg-orbit-danger/10 px-3 py-2 text-xs text-red-300"
               >
-                {error}
+                {error || sessionError}
               </p>
             )}
 

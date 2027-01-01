@@ -2,17 +2,9 @@ import type { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { DashboardSkeleton } from '@/components/common/Skeleton';
 import { useAuth } from '@/hooks/useAuth';
-import type { UserRole } from '@/types/auth';
-import { ROLE_HOME_PATH } from '@/utils/navigation';
 
-export function ProtectedRoute({
-  allowedRoles,
-  children,
-}: {
-  allowedRoles: UserRole[];
-  children: ReactNode;
-}) {
-  const { user, isAuthenticated, isLoading } = useAuth();
+export function ProtectedRoute({ children }: { children: ReactNode }) {
+  const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
     return (
@@ -22,12 +14,8 @@ export function ProtectedRoute({
     );
   }
 
-  if (!isAuthenticated || !user) {
+  if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
-  }
-
-  if (!allowedRoles.includes(user.role)) {
-    return <Navigate to={ROLE_HOME_PATH[user.role]} replace />;
   }
 
   return <>{children}</>;
