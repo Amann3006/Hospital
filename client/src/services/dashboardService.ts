@@ -1,27 +1,34 @@
+import { axiosInstance } from '@/api/axiosInstance';
+import { API_ENDPOINTS } from '@/api/endpoints';
 import type { ApiSuccessResponse } from '@/types/api';
 import type {
   AdminDashboardData,
   DoctorDashboardData,
   PatientDashboardData,
 } from '@/types/dashboard';
-import { apiClient } from './api';
 
 export const dashboardService = {
-  async getPatientDashboard(): Promise<PatientDashboardData> {
-    const { data } =
-      await apiClient.get<ApiSuccessResponse<PatientDashboardData>>('/dashboard/patient');
+  async getPatientDashboard(signal?: AbortSignal): Promise<PatientDashboardData> {
+    const { data } = await axiosInstance.get<ApiSuccessResponse<PatientDashboardData>>(
+      API_ENDPOINTS.DASHBOARD.PATIENT,
+      { signal },
+    );
     return data.data;
   },
 
-  async getDoctorDashboard(): Promise<DoctorDashboardData> {
-    const { data } =
-      await apiClient.get<ApiSuccessResponse<DoctorDashboardData>>('/dashboard/doctor');
+  async getDoctorDashboard(signal?: AbortSignal): Promise<DoctorDashboardData> {
+    const { data } = await axiosInstance.get<ApiSuccessResponse<DoctorDashboardData>>(
+      API_ENDPOINTS.DASHBOARD.DOCTOR,
+      { signal },
+    );
     return data.data;
   },
 
-  async getAdminDashboard(): Promise<AdminDashboardData> {
-    const { data } =
-      await apiClient.get<ApiSuccessResponse<AdminDashboardData>>('/dashboard/admin');
+  async getAdminDashboard(signal?: AbortSignal): Promise<AdminDashboardData> {
+    const { data } = await axiosInstance.get<ApiSuccessResponse<AdminDashboardData>>(
+      API_ENDPOINTS.DASHBOARD.ADMIN,
+      { signal },
+    );
     return data.data;
   },
 };

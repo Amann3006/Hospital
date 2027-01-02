@@ -6,16 +6,27 @@ import { formatCurrency } from '@/utils/formatters';
 
 export interface DoctorDiscoveryPanelProps {
   doctors: Doctor[];
+  specializations?: string[];
+  selectedSpecialization?: string;
+  onSelectSpecialization?: (specialization: string) => void;
+  onResetFilters?: () => void;
   onBookDoctor: (doctorId: string) => void;
 }
 
-export function DoctorDiscoveryPanel({ doctors, onBookDoctor }: DoctorDiscoveryPanelProps) {
+export function DoctorDiscoveryPanel({
+  doctors,
+  specializations = [],
+  selectedSpecialization = '',
+  onSelectSpecialization,
+  onResetFilters,
+  onBookDoctor,
+}: DoctorDiscoveryPanelProps) {
   return (
     <section
       id="doctors"
       className="space-y-4 rounded-2xl border border-orbit-border/80 bg-orbit-surface/85 p-5 shadow-lg shadow-black/20"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold text-orbit-ice">Find a Doctor</h2>
           <p className="text-xs text-orbit-muted">
@@ -27,11 +38,57 @@ export function DoctorDiscoveryPanel({ doctors, onBookDoctor }: DoctorDiscoveryP
         </span>
       </div>
 
+      {specializations.length > 0 && onSelectSpecialization && (
+        <div
+          className="flex flex-wrap gap-2"
+          role="group"
+          aria-label="Filter doctors by specialization"
+        >
+          <button
+            type="button"
+            aria-pressed={selectedSpecialization === ''}
+            onClick={() => onSelectSpecialization('')}
+            className={`rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer ${
+              selectedSpecialization === ''
+                ? 'border-orbit-mint bg-orbit-mint/15 text-orbit-mint-soft'
+                : 'border-orbit-border bg-orbit-navy/60 text-orbit-muted hover:text-orbit-ice'
+            }`}
+          >
+            All Specializations
+          </button>
+          {specializations.map((spec) => {
+            const active = selectedSpecialization === spec;
+            return (
+              <button
+                key={spec}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelectSpecialization(active ? '' : spec)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer ${
+                  active
+                    ? 'border-orbit-mint bg-orbit-mint/15 text-orbit-mint-soft'
+                    : 'border-orbit-border bg-orbit-navy/60 text-orbit-muted hover:text-orbit-ice'
+                }`}
+              >
+                {spec}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {doctors.length === 0 ? (
         <EmptyState
           title="No doctors match your search"
-          description="Clear the search bar to see all available specialists."
+          description="Clear the search bar or specialization filter to see all available specialists."
           icon={<Stethoscope className="h-5 w-5" aria-hidden="true" />}
+          action={
+            onResetFilters ? (
+              <Button size="sm" variant="secondary" onClick={onResetFilters}>
+                Clear filters
+              </Button>
+            ) : undefined
+          }
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

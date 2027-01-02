@@ -100,6 +100,66 @@ async function main() {
   const csrfToken = getCookie(regRes.headers, 'mediorbit_csrf');
   const cookieHeader = `mediorbit_auth=${authCookie}; mediorbit_csrf=${csrfToken}`;
 
+  // Seed realistic doctors & an appointment for Day 11 sync endpoint benchmarks
+  const nextMondayDate = new Date();
+  nextMondayDate.setUTCDate(nextMondayDate.getUTCDate() + ((8 - nextMondayDate.getUTCDay()) % 7 || 7));
+  const nextMonday = nextMondayDate.toISOString().slice(0, 10);
+
+  const [cardioDoc] = await DoctorModel.create([
+    {
+      name: 'Dr. Ananya Rao',
+      email: 'ananya.bench@mediorbit.dev',
+      specialization: 'Interventional Cardiology',
+      department: 'Cardiology',
+      experienceYears: 12,
+      consultationFee: 1400,
+      availableDays: ['Monday', 'Wednesday', 'Friday'],
+      availableSlots: ['09:00', '10:00', '11:00'],
+      isAvailable: true,
+    },
+    {
+      name: 'Dr. Rohan Kapoor',
+      email: 'rohan.bench@mediorbit.dev',
+      specialization: 'Neurology',
+      department: 'Neurology',
+      experienceYears: 10,
+      consultationFee: 1500,
+      availableDays: ['Monday', 'Tuesday', 'Thursday'],
+      availableSlots: ['09:30', '10:30', '14:00'],
+      isAvailable: true,
+    },
+  ]);
+
+  const patientUser = await UserModel.findOne({ email: 'bench@example.com' }).lean();
+  if (patientUser && cardioDoc) {
+    await AppointmentModel.create({
+      patient: patientUser._id,
+      doctor: cardioDoc._id,
+      department: cardioDoc.department,
+      appointmentDate: nextMonday,
+      timeSlot: '09:00',
+      reason: 'Benchmark cardiac checkup',
+      status: 'scheduled',
+    });
+  }
+
+  // Create admin user for admin dashboard stats benchmark
+  const bcryptMod = await import('bcrypt');
+  const adminHash = await bcryptMod.default.hash('Password123', 10);
+  await UserModel.create({
+    name: 'Benchmark Admin',
+    email: 'admin.bench@mediorbit.dev',
+    password: adminHash,
+    role: 'admin',
+  });
+  const adminLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'admin.bench@mediorbit.dev', password: 'Password123' }),
+  });
+  await adminLoginRes.text();
+  const adminCookieHeader = `mediorbit_auth=${getCookie(adminLoginRes.headers, 'mediorbit_auth')}; mediorbit_csrf=${getCookie(adminLoginRes.headers, 'mediorbit_csrf')}`;
+
   // Warmup
   await fetch(`${baseUrl}/api/health`);
 
@@ -114,6 +174,30 @@ async function main() {
       'GET /api/auth/me (cookie JWT + DB user check)',
       `${baseUrl}/api/auth/me`,
       { method: 'GET', headers: { Cookie: cookieHeader } },
+      20,
+    ),
+    await measure(
+      'GET /api/appointments (patient-scoped list)',
+      `${baseUrl}/api/appointments`,
+      { method: 'GET', headers: { Cookie: cookieHeader } },
+      20,
+    ),
+    await measure(
+      'GET /api/doctors?search=cardio (doctor search)',
+      `${baseUrl}/api/doctors?search=cardio`,
+      { method: 'GET' },
+      20,
+    ),
+    await measure(
+      'GET /api/dashboard/patient (full dashboard hydration)',
+      `${baseUrl}/api/dashboard/patient`,
+      { method: 'GET', headers: { Cookie: cookieHeader } },
+      20,
+    ),
+    await measure(
+      'GET /api/dashboard/admin (hospital stats aggregation)',
+      `${baseUrl}/api/dashboard/admin`,
+      { method: 'GET', headers: { Cookie: adminCookieHeader } },
       20,
     ),
     await measure(

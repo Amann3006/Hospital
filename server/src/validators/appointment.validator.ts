@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  calendarDateSchema,
   futureDateSchema,
   objectIdSchema,
   phoneSchema,
@@ -8,6 +9,11 @@ import {
 
 export const appointmentIdParamsSchema = z.object({
   appointmentId: objectIdSchema('appointmentId'),
+});
+
+export const listAppointmentsQuerySchema = z.object({
+  status: z.enum(['scheduled', 'confirmed', 'completed', 'cancelled']).optional(),
+  date: calendarDateSchema.optional(),
 });
 
 export const createAppointmentSchema = z
@@ -54,5 +60,6 @@ export const cancelAppointmentSchema = z
   .strict()
   .optional();
 
+export type ListAppointmentsQuery = z.infer<typeof listAppointmentsQuerySchema>;
 export type CreateAppointmentInput = z.infer<typeof createAppointmentSchema>;
 export type UpdateAppointmentInput = z.infer<typeof updateAppointmentSchema>;

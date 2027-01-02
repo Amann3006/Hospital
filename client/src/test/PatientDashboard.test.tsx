@@ -2,7 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { AppointmentProvider } from '@/context/AppointmentContext';
 import { AuthContext, type AuthContextValue } from '@/context/authContextObject';
+import { DoctorProvider } from '@/context/DoctorContext';
 import { ProtectedRoute } from '@/features/authentication/ProtectedRoute';
 import { PublicRoute } from '@/features/authentication/PublicRoute';
 import { RoleBasedRoute } from '@/features/authentication/RoleBasedRoute';
@@ -19,12 +21,14 @@ vi.mock('@/services/dashboardService', () => ({
 
 const patientAuth: AuthContextValue = {
   user: { id: 'u1', name: 'Aarav Mehta', email: 'aarav@example.com', role: 'patient' },
+  role: 'patient',
   isAuthenticated: true,
   isLoading: false,
   sessionError: null,
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
+  retrySession: vi.fn(),
 };
 
 describe('PatientDashboardPage & route guards', () => {
@@ -103,9 +107,13 @@ describe('PatientDashboardPage & route guards', () => {
 
     render(
       <AuthContext.Provider value={patientAuth}>
-        <MemoryRouter>
-          <PatientDashboardPage />
-        </MemoryRouter>
+        <AppointmentProvider>
+          <DoctorProvider>
+            <MemoryRouter>
+              <PatientDashboardPage />
+            </MemoryRouter>
+          </DoctorProvider>
+        </AppointmentProvider>
       </AuthContext.Provider>,
     );
 
@@ -161,9 +169,13 @@ describe('PatientDashboardPage & route guards', () => {
     const user = userEvent.setup();
     render(
       <AuthContext.Provider value={patientAuth}>
-        <MemoryRouter>
-          <PatientDashboardPage />
-        </MemoryRouter>
+        <AppointmentProvider>
+          <DoctorProvider>
+            <MemoryRouter>
+              <PatientDashboardPage />
+            </MemoryRouter>
+          </DoctorProvider>
+        </AppointmentProvider>
       </AuthContext.Provider>,
     );
 

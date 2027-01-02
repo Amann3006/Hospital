@@ -1,8 +1,8 @@
-import axios from 'axios';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isAbortError, registerUnauthorizedHandler } from '@/api/axiosInstance';
 import { authService } from '@/services/authService';
 import type { AuthUser, LoginPayload, RegisterPayload } from '@/types/auth';
-import { extractApiErrorMessage } from '@/utils/errors';
+import { classifyApiError } from '@/utils/errors';
 import { AuthContext, type AuthContextValue } from './authContextObject';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -10,37 +10,81 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
-  // Always verify session against the backend HttpOnly cookie on initial load
+  // Track active session restore controller so overlapping checks or unmount abort cleanly
+  const restoreControllerRef = useRef<AbortController | null>(null);
+  const restoreRequestIdRef = useRef(0);
+
+  const retrySession = useCallback(async (): Promise<void> => {
+    restoreControllerRef.current?.abort();
+    const controller = new AbortController();
+    restoreControllerRef.current = controller;
+    const requestId = ++restoreRequestIdRef.current;
+
+    setIsLoading(true);
+    try {
+      const currentUser = await authService.getCurrentUser(controller.signal);
+      if (restoreRequestIdRef.current !== requestId) return;
+      setUser(currentUser);
+      setSessionError(null);
+    } catch (error) {
+      if (isAbortError(error) || restoreRequestIdRef.current !== requestId) return;
+      setUser(null);
+      const classified = classifyApiError(error, 'Unable to verify session');
+      if (classified.kind === 'unauthorized') {
+        setSessionError(null);
+      } else {
+        setSessionError(classified.message);
+      }
+    } finally {
+      if (restoreRequestIdRef.current === requestId) {
+        setIsLoading(false);
+      }
+    }
+  }, []);
+
+  // Restore session once on mount from the HttpOnly JWT cookie.
+  // Initial `isLoading` is already `true`, so no synchronous setState runs inside the effect.
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    restoreControllerRef.current = controller;
+    const requestId = ++restoreRequestIdRef.current;
 
     authService
-      .getCurrentUser()
+      .getCurrentUser(controller.signal)
       .then((currentUser) => {
-        if (!cancelled) {
-          setUser(currentUser);
-          setSessionError(null);
-        }
+        if (restoreRequestIdRef.current !== requestId) return;
+        setUser(currentUser);
+        setSessionError(null);
       })
       .catch((error) => {
-        if (cancelled) return;
+        if (isAbortError(error) || restoreRequestIdRef.current !== requestId) return;
         setUser(null);
-        // 401 simply means no active session; surface genuine network/server errors
-        if (axios.isAxiosError(error) && error.response?.status === 401) {
+        const classified = classifyApiError(error, 'Unable to verify session');
+        // 401 simply means no active session cookie; surface network/server failures cleanly
+        if (classified.kind === 'unauthorized') {
           setSessionError(null);
         } else {
-          setSessionError(extractApiErrorMessage(error, 'Unable to verify session'));
+          setSessionError(classified.message);
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (restoreRequestIdRef.current === requestId) {
           setIsLoading(false);
         }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
+      restoreRequestIdRef.current += 1;
     };
+  }, []);
+
+  // Synchronize auth state if any protected API request receives 401 (expired/revoked session)
+  useEffect(() => {
+    return registerUnauthorizedHandler(() => {
+      setUser(null);
+      setSessionError('Your session has expired. Please sign in again.');
+    });
   }, []);
 
   const login = useCallback(async (payload: LoginPayload): Promise<AuthUser> => {
@@ -69,14 +113,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      role: user?.role ?? null,
       isAuthenticated: Boolean(user),
       isLoading,
       sessionError,
       login,
       register,
       logout,
+      retrySession,
     }),
-    [user, isLoading, sessionError, login, register, logout],
+    [user, isLoading, sessionError, login, register, logout, retrySession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

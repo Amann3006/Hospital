@@ -14,6 +14,7 @@ import {
 import type { AuthenticatedUser } from '../utils/token.js';
 import type {
   CreateAppointmentInput,
+  ListAppointmentsQuery,
   UpdateAppointmentInput,
 } from '../validators/appointment.validator.js';
 import { getWeekdayName } from './doctor.service.js';
@@ -46,6 +47,48 @@ async function ensureCanAccessAppointment(
 
 function isDuplicateKeyError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: number }).code === 11000;
+}
+
+export async function listAppointmentsForCaller(
+  caller: AuthenticatedUser,
+  query: ListAppointmentsQuery,
+): Promise<IAppointmentDocument[]> {
+  const filter: Record<string, unknown> = {};
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+  if (query.date) {
+    filter.appointmentDate = query.date;
+  }
+
+  if (caller.role === 'patient') {
+    filter.patient = caller.sub;
+    return AppointmentModel.find(filter)
+      .populate('doctor', 'name specialization department consultationFee experienceYears')
+      .sort({ appointmentDate: 1, timeSlot: 1 })
+      .exec();
+  }
+
+  if (caller.role === 'doctor') {
+    const doctorProfile = await DoctorModel.findOne({ userId: caller.sub }).select('_id').lean();
+    if (!doctorProfile) {
+      throw new NotFoundError('No doctor profile linked to this account');
+    }
+    filter.doctor = doctorProfile._id;
+    return AppointmentModel.find(filter)
+      .populate('patient', 'name email phone')
+      .populate('doctor', 'name specialization department consultationFee experienceYears')
+      .sort({ appointmentDate: 1, timeSlot: 1 })
+      .exec();
+  }
+
+  // Admin: system-wide visibility
+  return AppointmentModel.find(filter)
+    .populate('patient', 'name email phone')
+    .populate('doctor', 'name specialization department consultationFee experienceYears')
+    .sort({ appointmentDate: -1, timeSlot: 1 })
+    .exec();
 }
 
 export async function createAppointment(

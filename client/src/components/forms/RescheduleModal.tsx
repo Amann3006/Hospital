@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { appointmentService } from '@/services/appointmentService';
+import { useAppointments } from '@/hooks/useAppointments';
 import type { Appointment } from '@/types/appointment';
 import { extractApiErrorMessage } from '@/utils/errors';
 import { Button } from '../common/Button';
@@ -21,6 +21,7 @@ function RescheduleForm({
   onClose: () => void;
   onRescheduled: () => Promise<void> | void;
 }) {
+  const { rescheduleAppointment } = useAppointments();
   const [date, setDate] = useState(appointment.appointmentDate);
   const [slot, setSlot] = useState(appointment.timeSlot);
   const [reason, setReason] = useState(appointment.reason);
@@ -32,7 +33,7 @@ function RescheduleForm({
     setSubmitting(true);
     setError('');
     try {
-      await appointmentService.update(appointment._id, {
+      await rescheduleAppointment(appointment._id, {
         appointmentDate: date,
         timeSlot: slot,
         reason: reason.trim(),

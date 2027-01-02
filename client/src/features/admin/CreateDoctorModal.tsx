@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/common/Button';
 import { Modal } from '@/components/common/Modal';
 import { InputField } from '@/components/forms/InputField';
-import { doctorService } from '@/services/doctorService';
+import { useDoctors } from '@/hooks/useDoctors';
 import { extractApiErrorMessage } from '@/utils/errors';
 
 export function CreateDoctorModal({
@@ -14,6 +14,7 @@ export function CreateDoctorModal({
   onClose: () => void;
   onCreated: () => Promise<void> | void;
 }) {
+  const { createDoctor } = useDoctors();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [specialization, setSpecialization] = useState('');
@@ -28,7 +29,7 @@ export function CreateDoctorModal({
     setSubmitting(true);
     setError('');
     try {
-      await doctorService.create({
+      await createDoctor({
         name: name.trim(),
         email: email.trim(),
         specialization: specialization.trim(),

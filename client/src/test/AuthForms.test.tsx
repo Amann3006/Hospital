@@ -8,12 +8,14 @@ import { RegisterPage } from '@/pages/RegisterPage';
 
 const anonAuth: AuthContextValue = {
   user: null,
+  role: null,
   isAuthenticated: false,
   isLoading: false,
   sessionError: null,
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
+  retrySession: vi.fn(),
 };
 
 describe('Authentication screens', () => {

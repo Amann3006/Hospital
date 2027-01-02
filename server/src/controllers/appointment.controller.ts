@@ -3,14 +3,27 @@ import {
   cancelAppointment,
   createAppointment,
   getAppointmentById,
+  listAppointmentsForCaller,
   updateAppointment,
 } from '../services/appointment.service.js';
 import { UnauthorizedError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/response.js';
 import type {
   CreateAppointmentInput,
+  ListAppointmentsQuery,
   UpdateAppointmentInput,
 } from '../validators/appointment.validator.js';
+
+export async function listAppointments(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    throw new UnauthorizedError();
+  }
+  const appointments = await listAppointmentsForCaller(
+    req.user,
+    req.query as ListAppointmentsQuery,
+  );
+  sendSuccess(res, 200, { appointments }, undefined, { count: appointments.length });
+}
 
 export async function bookAppointment(req: Request, res: Response): Promise<void> {
   if (!req.user) {

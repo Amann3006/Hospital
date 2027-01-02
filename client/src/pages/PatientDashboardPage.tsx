@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  Building2,
   Calendar,
   CalendarPlus,
   CheckCircle2,
-  RefreshCw,
   Stethoscope,
   XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/common/Button';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { InlineRefreshBadge } from '@/components/common/Loader';
 import { DashboardSkeleton } from '@/components/common/Skeleton';
 import { ActivityTimeline } from '@/components/dashboard/ActivityTimeline';
 import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
@@ -18,69 +20,34 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { AppointmentSection } from '@/features/appointments/AppointmentSection';
 import { DoctorDiscoveryPanel } from '@/features/patient/DoctorDiscoveryPanel';
 import { StatusBreakdownBar } from '@/features/patient/StatusBreakdownBar';
+import { useAppointments } from '@/hooks/useAppointments';
 import { useAuth } from '@/hooks/useAuth';
+import { useDashboard } from '@/hooks/useDashboard';
 import { useDashboardFilters } from '@/hooks/useDashboardFilters';
 import { useDebounce } from '@/hooks/useDebounce';
-import { appointmentService } from '@/services/appointmentService';
-import { dashboardService } from '@/services/dashboardService';
+import { useDoctors } from '@/hooks/useDoctors';
 import type { Appointment } from '@/types/appointment';
-import type { PatientDashboardData } from '@/types/dashboard';
 import { extractApiErrorMessage } from '@/utils/errors';
 import { getDoctorName } from '@/utils/formatters';
 
 export function PatientDashboardPage() {
   const { user, logout } = useAuth();
+  const { data, isLoading, isRefreshing, error, refresh } = useDashboard('patient');
+  const { appointments, cancelAppointment } = useAppointments();
+  const { doctors, specializations, filters, setFilters, resetFilters } = useDoctors();
   const { searchQuery, setSearchQuery, statusFilter, setStatusFilter } = useDashboardFilters();
   const debouncedSearch = useDebounce(searchQuery, 200).trim().toLowerCase();
 
-  const [data, setData] = useState<PatientDashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  // Local UI state stays inside the page rather than polluting global context
   const [actionError, setActionError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bookingOpen, setBookingOpen] = useState(false);
   const [selectedDoctorId, setSelectedDoctorId] = useState<string | undefined>();
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await dashboardService.getPatientDashboard();
-      setData(response);
-    } catch (err) {
-      setError(extractApiErrorMessage(err, 'Failed to load patient dashboard'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    dashboardService
-      .getPatientDashboard()
-      .then((response) => {
-        if (!cancelled) {
-          setData(response);
-          setError('');
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(extractApiErrorMessage(err, 'Failed to load patient dashboard'));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const filteredAppointments = useMemo(() => {
-    if (!data) return [];
-    return data.appointments.filter((appt) => {
+    const source = data ? appointments : [];
+    return source.filter((appt) => {
       const matchesStatus = statusFilter === 'all' || appt.status === statusFilter;
       const docName = getDoctorName(appt.doctor).toLowerCase();
       const matchesSearch =
@@ -90,26 +57,38 @@ export function PatientDashboardPage() {
         appt.reason.toLowerCase().includes(debouncedSearch);
       return matchesStatus && matchesSearch;
     });
-  }, [data, statusFilter, debouncedSearch]);
+  }, [data, appointments, statusFilter, debouncedSearch]);
 
   const filteredDoctors = useMemo(() => {
-    if (!data) return [];
-    return data.doctors.filter((doc) => {
-      if (!debouncedSearch) return true;
-      return (
+    const source = data ? doctors : [];
+    const activeSpec = filters.specialization.toLowerCase();
+    return source.filter((doc) => {
+      const matchesSpec = !activeSpec || doc.specialization.toLowerCase() === activeSpec;
+      const matchesSearch =
+        !debouncedSearch ||
         doc.name.toLowerCase().includes(debouncedSearch) ||
         doc.specialization.toLowerCase().includes(debouncedSearch) ||
-        doc.department.toLowerCase().includes(debouncedSearch)
-      );
+        doc.department.toLowerCase().includes(debouncedSearch);
+      return matchesSpec && matchesSearch;
     });
-  }, [data, debouncedSearch]);
+  }, [data, doctors, filters.specialization, debouncedSearch]);
+
+  const departmentSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const doc of doctors) {
+      counts.set(doc.department, (counts.get(doc.department) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([department, count]) => ({ department, count }))
+      .sort((a, b) => a.department.localeCompare(b.department));
+  }, [doctors]);
 
   const handleCancel = async (appointmentId: string) => {
     setBusyId(appointmentId);
     setActionError('');
     try {
-      await appointmentService.cancel(appointmentId, 'Cancelled from patient dashboard');
-      await loadDashboard();
+      await cancelAppointment(appointmentId, 'Cancelled from patient dashboard');
+      await refresh();
     } catch (err) {
       setActionError(extractApiErrorMessage(err, 'Unable to cancel appointment'));
     } finally {
@@ -127,19 +106,10 @@ export function PatientDashboardPage() {
       notifications={data?.recentActivity ?? []}
       onLogout={logout}
     >
-      {loading && !data ? (
+      {isLoading && !data ? (
         <DashboardSkeleton />
-      ) : error ? (
-        <div
-          role="alert"
-          className="rounded-2xl border border-orbit-danger/40 bg-orbit-surface p-6 text-center"
-        >
-          <p className="text-sm font-semibold text-red-300">{error}</p>
-          <Button className="mt-4" variant="secondary" onClick={() => void loadDashboard()}>
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
+      ) : error && !data ? (
+        <ErrorMessage error={error} onRetry={() => void refresh()} retrying={isRefreshing} />
       ) : data ? (
         <>
           <DashboardHeader
@@ -147,26 +117,31 @@ export function PatientDashboardPage() {
             title={`Welcome back, ${data.user.name.split(' ')[0]}`}
             subtitle="Track upcoming consultations, discover specialists, and manage your healthcare journey in one place."
             action={
-              <Button
-                onClick={() => {
-                  setSelectedDoctorId(undefined);
-                  setBookingOpen(true);
-                }}
-              >
-                <CalendarPlus className="h-4 w-4" aria-hidden="true" />
-                Quick Book
-              </Button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {isRefreshing && <InlineRefreshBadge />}
+                <Button
+                  onClick={() => {
+                    setSelectedDoctorId(undefined);
+                    setBookingOpen(true);
+                  }}
+                >
+                  <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                  Quick Book
+                </Button>
+              </div>
             }
           />
 
-          {actionError && (
-            <p
-              role="alert"
-              className="rounded-xl border border-orbit-danger/40 bg-orbit-danger/10 px-4 py-2.5 text-xs text-red-300"
-            >
-              {actionError}
-            </p>
+          {error && (
+            <ErrorMessage
+              variant="inline"
+              error={error}
+              onRetry={() => void refresh()}
+              retrying={isRefreshing}
+            />
           )}
+
+          {actionError && <ErrorMessage variant="inline" error={actionError} />}
 
           <StatisticsGrid
             stats={[
@@ -207,6 +182,31 @@ export function PatientDashboardPage() {
 
           <StatusBreakdownBar counts={data.countsByStatus} />
 
+          {departmentSummary.length > 0 && (
+            <section
+              aria-label="Hospital departments"
+              className="flex flex-wrap items-center gap-2 rounded-2xl border border-orbit-border/75 bg-orbit-surface/70 px-4 py-3"
+            >
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-orbit-ice mr-1">
+                <Building2 className="h-3.5 w-3.5 text-orbit-mint" aria-hidden="true" />
+                Departments:
+              </span>
+              {departmentSummary.map((dept) => (
+                <button
+                  key={dept.department}
+                  type="button"
+                  onClick={() => setSearchQuery(dept.department)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-orbit-border bg-orbit-navy/60 px-2.5 py-1 text-xs text-orbit-muted transition hover:border-orbit-mint/50 hover:text-orbit-ice cursor-pointer"
+                >
+                  <span>{dept.department}</span>
+                  <span className="rounded-full bg-orbit-elevated px-1.5 text-[10px] font-medium text-orbit-mint-soft">
+                    {dept.count}
+                  </span>
+                </button>
+              ))}
+            </section>
+          )}
+
           <div className="grid gap-6 xl:grid-cols-3">
             <div className="xl:col-span-2">
               <AppointmentSection
@@ -226,6 +226,13 @@ export function PatientDashboardPage() {
 
           <DoctorDiscoveryPanel
             doctors={filteredDoctors}
+            specializations={specializations}
+            selectedSpecialization={filters.specialization}
+            onSelectSpecialization={(spec) => setFilters({ specialization: spec })}
+            onResetFilters={() => {
+              resetFilters();
+              setSearchQuery('');
+            }}
             onBookDoctor={(doctorId) => {
               setSelectedDoctorId(doctorId);
               setBookingOpen(true);
@@ -235,15 +242,15 @@ export function PatientDashboardPage() {
           <BookAppointmentModal
             open={bookingOpen}
             onClose={() => setBookingOpen(false)}
-            doctors={data.doctors}
+            doctors={doctors}
             initialDoctorId={selectedDoctorId}
-            onBooked={loadDashboard}
+            onBooked={refresh}
           />
 
           <RescheduleModal
             appointment={rescheduleTarget}
             onClose={() => setRescheduleTarget(null)}
-            onRescheduled={loadDashboard}
+            onRescheduled={refresh}
           />
         </>
       ) : null}

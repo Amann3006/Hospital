@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { appointmentService } from '@/services/appointmentService';
+import { isAbortError } from '@/api/axiosInstance';
+import { useAppointments } from '@/hooks/useAppointments';
 import { doctorService } from '@/services/doctorService';
 import type { Doctor } from '@/types/doctor';
 import { extractApiErrorMessage } from '@/utils/errors';
@@ -34,6 +35,7 @@ function BookAppointmentForm({
   onClose: () => void;
   onBooked: () => Promise<void> | void;
 }) {
+  const { createAppointment } = useAppointments();
   const [doctorId, setDoctorId] = useState(initialDoctorId || doctors[0]?._id || '');
   const [appointmentDate, setAppointmentDate] = useState(getTomorrowIsoDate());
   const [slotResult, setSlotResult] = useState<SlotLookupResult | null>(null);
@@ -53,27 +55,26 @@ function BookAppointmentForm({
 
   useEffect(() => {
     if (!lookupKey) return;
-    let cancelled = false;
+    const controller = new AbortController();
 
     doctorService
-      .getAvailability(doctorId, appointmentDate)
+      .getAvailability(doctorId, appointmentDate, controller.signal)
       .then((res) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setSlotResult({ key: lookupKey, slots: res.availableSlots, error: '' });
         }
       })
       .catch((err) => {
-        if (!cancelled) {
-          setSlotResult({
-            key: lookupKey,
-            slots: [],
-            error: extractApiErrorMessage(err, 'Failed to fetch available slots'),
-          });
-        }
+        if (isAbortError(err) || controller.signal.aborted) return;
+        setSlotResult({
+          key: lookupKey,
+          slots: [],
+          error: extractApiErrorMessage(err, 'Failed to fetch available slots'),
+        });
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [lookupKey, doctorId, appointmentDate]);
 
@@ -91,7 +92,7 @@ function BookAppointmentForm({
     setSubmitting(true);
     setFormError('');
     try {
-      await appointmentService.create({
+      await createAppointment({
         doctorId,
         appointmentDate,
         timeSlot: activeSlot,

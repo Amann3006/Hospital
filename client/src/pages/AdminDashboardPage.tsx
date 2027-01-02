@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Building2, Calendar, RefreshCw, Stethoscope, Users } from 'lucide-react';
-import { Button } from '@/components/common/Button';
+import { useMemo, useState } from 'react';
+import { Building2, Calendar, Stethoscope, Users } from 'lucide-react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { InlineRefreshBadge } from '@/components/common/Loader';
 import { DashboardSkeleton } from '@/components/common/Skeleton';
 import { ActivityTimeline } from '@/components/dashboard/ActivityTimeline';
 import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
@@ -12,80 +13,43 @@ import { DoctorManagementTable } from '@/features/admin/DoctorManagementTable';
 import { PatientOverviewTable } from '@/features/admin/PatientOverviewTable';
 import { AppointmentSection } from '@/features/appointments/AppointmentSection';
 import { StatusBreakdownBar } from '@/features/patient/StatusBreakdownBar';
+import { useAppointments } from '@/hooks/useAppointments';
 import { useAuth } from '@/hooks/useAuth';
+import { useDashboard } from '@/hooks/useDashboard';
 import { useDashboardFilters } from '@/hooks/useDashboardFilters';
 import { useDebounce } from '@/hooks/useDebounce';
-import { appointmentService } from '@/services/appointmentService';
-import { dashboardService } from '@/services/dashboardService';
-import { doctorService } from '@/services/doctorService';
+import { useDoctors } from '@/hooks/useDoctors';
 import type { AppointmentStatus } from '@/types/appointment';
-import type { AdminDashboardData } from '@/types/dashboard';
 import type { Doctor } from '@/types/doctor';
 import { extractApiErrorMessage } from '@/utils/errors';
 import { getDoctorName, getPatientName } from '@/utils/formatters';
 
 export function AdminDashboardPage() {
   const { user, logout } = useAuth();
+  const { data, isLoading, isRefreshing, error, refresh } = useDashboard('admin');
+  const { appointments, updateAppointmentStatus, cancelAppointment } = useAppointments();
+  const { doctors, updateDoctor } = useDoctors();
   const { searchQuery, setSearchQuery, statusFilter, setStatusFilter } = useDashboardFilters();
   const debouncedSearch = useDebounce(searchQuery, 200).trim().toLowerCase();
 
-  const [data, setData] = useState<AdminDashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [addDoctorOpen, setAddDoctorOpen] = useState(false);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await dashboardService.getAdminDashboard();
-      setData(response);
-    } catch (err) {
-      setError(extractApiErrorMessage(err, 'Failed to load admin overview'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    dashboardService
-      .getAdminDashboard()
-      .then((response) => {
-        if (!cancelled) {
-          setData(response);
-          setError('');
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(extractApiErrorMessage(err, 'Failed to load admin overview'));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const filteredDoctors = useMemo(() => {
-    if (!data) return [];
-    if (!debouncedSearch) return data.doctors;
-    return data.doctors.filter(
+    const source = data ? doctors : [];
+    if (!debouncedSearch) return source;
+    return source.filter(
       (d) =>
         d.name.toLowerCase().includes(debouncedSearch) ||
         d.department.toLowerCase().includes(debouncedSearch) ||
         d.email.toLowerCase().includes(debouncedSearch),
     );
-  }, [data, debouncedSearch]);
+  }, [data, doctors, debouncedSearch]);
 
   const filteredAppointments = useMemo(() => {
-    if (!data) return [];
-    return data.appointments.filter((appt) => {
+    const source = data ? appointments : [];
+    return source.filter((appt) => {
       const matchesStatus = statusFilter === 'all' || appt.status === statusFilter;
       const matchesSearch =
         !debouncedSearch ||
@@ -94,14 +58,14 @@ export function AdminDashboardPage() {
         appt.department.toLowerCase().includes(debouncedSearch);
       return matchesStatus && matchesSearch;
     });
-  }, [data, statusFilter, debouncedSearch]);
+  }, [data, appointments, statusFilter, debouncedSearch]);
 
   const handleToggleDoctor = async (doctor: Doctor) => {
     setBusyId(doctor._id);
     setActionError('');
     try {
-      await doctorService.update(doctor._id, { isAvailable: !doctor.isAvailable });
-      await loadDashboard();
+      await updateDoctor(doctor._id, { isAvailable: !doctor.isAvailable });
+      await refresh();
     } catch (err) {
       setActionError(extractApiErrorMessage(err, 'Unable to update doctor availability'));
     } finally {
@@ -113,8 +77,8 @@ export function AdminDashboardPage() {
     setBusyId(appointmentId);
     setActionError('');
     try {
-      await appointmentService.update(appointmentId, { status });
-      await loadDashboard();
+      await updateAppointmentStatus(appointmentId, status);
+      await refresh();
     } catch (err) {
       setActionError(extractApiErrorMessage(err, 'Unable to update appointment status'));
     } finally {
@@ -126,8 +90,8 @@ export function AdminDashboardPage() {
     setBusyId(appointmentId);
     setActionError('');
     try {
-      await appointmentService.cancel(appointmentId, 'Cancelled by administrator');
-      await loadDashboard();
+      await cancelAppointment(appointmentId, 'Cancelled by administrator');
+      await refresh();
     } catch (err) {
       setActionError(extractApiErrorMessage(err, 'Unable to cancel appointment'));
     } finally {
@@ -145,35 +109,29 @@ export function AdminDashboardPage() {
       notifications={data?.recentActivity ?? []}
       onLogout={logout}
     >
-      {loading && !data ? (
+      {isLoading && !data ? (
         <DashboardSkeleton />
-      ) : error ? (
-        <div
-          role="alert"
-          className="rounded-2xl border border-orbit-danger/40 bg-orbit-surface p-6 text-center"
-        >
-          <p className="text-sm font-semibold text-red-300">{error}</p>
-          <Button className="mt-4" variant="secondary" onClick={() => void loadDashboard()}>
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
+      ) : error && !data ? (
+        <ErrorMessage error={error} onRetry={() => void refresh()} retrying={isRefreshing} />
       ) : data ? (
         <>
           <DashboardHeader
             eyebrow="Hospital Administration"
             title="Operations Command Center"
             subtitle="Monitor registrations, clinical availability, department demand, and live appointments across MediOrbit."
+            action={isRefreshing ? <InlineRefreshBadge /> : undefined}
           />
 
-          {actionError && (
-            <p
-              role="alert"
-              className="rounded-xl border border-orbit-danger/40 bg-orbit-danger/10 px-4 py-2.5 text-xs text-red-300"
-            >
-              {actionError}
-            </p>
+          {error && (
+            <ErrorMessage
+              variant="inline"
+              error={error}
+              onRetry={() => void refresh()}
+              retrying={isRefreshing}
+            />
           )}
+
+          {actionError && <ErrorMessage variant="inline" error={actionError} />}
 
           <StatisticsGrid
             stats={[
@@ -246,7 +204,7 @@ export function AdminDashboardPage() {
           <CreateDoctorModal
             open={addDoctorOpen}
             onClose={() => setAddDoctorOpen(false)}
-            onCreated={loadDashboard}
+            onCreated={refresh}
           />
         </>
       ) : null}

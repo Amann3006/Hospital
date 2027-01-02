@@ -129,7 +129,12 @@ export async function getDoctorDashboard(userId: string) {
       ).length,
       completed: countsByStatus.completed,
       cancelled: countsByStatus.cancelled,
-      totalPatients: new Set(appointments.map((a) => String(a.patient))).size,
+      totalPatients: new Set(
+        appointments.map((a) => {
+          const pat = a.patient as unknown as { _id?: unknown };
+          return String(pat && typeof pat === 'object' && '_id' in pat ? pat._id : a.patient);
+        }),
+      ).size,
     },
     countsByStatus,
     todaySchedule,

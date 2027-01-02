@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Clock3, RefreshCw, Users } from 'lucide-react';
-import { Button } from '@/components/common/Button';
+import { useMemo, useState } from 'react';
+import { Calendar, CheckCircle2, Clock3, Users } from 'lucide-react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { InlineRefreshBadge } from '@/components/common/Loader';
 import { DashboardSkeleton } from '@/components/common/Skeleton';
 import { ActivityTimeline } from '@/components/dashboard/ActivityTimeline';
 import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
@@ -9,66 +10,28 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { AppointmentSection } from '@/features/appointments/AppointmentSection';
 import { AvailabilityManager } from '@/features/doctor/AvailabilityManager';
 import { TodayScheduleList } from '@/features/doctor/TodayScheduleList';
+import { useAppointments } from '@/hooks/useAppointments';
 import { useAuth } from '@/hooks/useAuth';
+import { useDashboard } from '@/hooks/useDashboard';
 import { useDashboardFilters } from '@/hooks/useDashboardFilters';
 import { useDebounce } from '@/hooks/useDebounce';
-import { appointmentService } from '@/services/appointmentService';
-import { dashboardService } from '@/services/dashboardService';
 import type { AppointmentStatus } from '@/types/appointment';
-import type { DoctorDashboardData } from '@/types/dashboard';
 import { extractApiErrorMessage } from '@/utils/errors';
 import { getPatientName } from '@/utils/formatters';
 
 export function DoctorDashboardPage() {
   const { user, logout } = useAuth();
+  const { data, setData, isLoading, isRefreshing, error, refresh } = useDashboard('doctor');
+  const { appointments, updateAppointmentStatus, cancelAppointment } = useAppointments();
   const { searchQuery, setSearchQuery, statusFilter, setStatusFilter } = useDashboardFilters();
   const debouncedSearch = useDebounce(searchQuery, 200).trim().toLowerCase();
 
-  const [data, setData] = useState<DoctorDashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await dashboardService.getDoctorDashboard();
-      setData(response);
-    } catch (err) {
-      setError(extractApiErrorMessage(err, 'Failed to load doctor workspace'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    dashboardService
-      .getDoctorDashboard()
-      .then((response) => {
-        if (!cancelled) {
-          setData(response);
-          setError('');
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(extractApiErrorMessage(err, 'Failed to load doctor workspace'));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const filteredAppointments = useMemo(() => {
-    if (!data) return [];
-    return data.appointments.filter((appt) => {
+    const source = data ? appointments : [];
+    return source.filter((appt) => {
       const matchesStatus = statusFilter === 'all' || appt.status === statusFilter;
       const patientName = getPatientName(appt.patient).toLowerCase();
       const matchesSearch =
@@ -78,14 +41,14 @@ export function DoctorDashboardPage() {
         appt.appointmentDate.includes(debouncedSearch);
       return matchesStatus && matchesSearch;
     });
-  }, [data, statusFilter, debouncedSearch]);
+  }, [data, appointments, statusFilter, debouncedSearch]);
 
   const handleStatusChange = async (appointmentId: string, status: AppointmentStatus) => {
     setBusyId(appointmentId);
     setActionError('');
     try {
-      await appointmentService.update(appointmentId, { status });
-      await loadDashboard();
+      await updateAppointmentStatus(appointmentId, status);
+      await refresh();
     } catch (err) {
       setActionError(extractApiErrorMessage(err, 'Could not update appointment status'));
     } finally {
@@ -97,8 +60,8 @@ export function DoctorDashboardPage() {
     setBusyId(appointmentId);
     setActionError('');
     try {
-      await appointmentService.cancel(appointmentId, 'Cancelled by clinician');
-      await loadDashboard();
+      await cancelAppointment(appointmentId, 'Cancelled by clinician');
+      await refresh();
     } catch (err) {
       setActionError(extractApiErrorMessage(err, 'Could not cancel appointment'));
     } finally {
@@ -116,35 +79,29 @@ export function DoctorDashboardPage() {
       notifications={data?.recentActivity ?? []}
       onLogout={logout}
     >
-      {loading && !data ? (
+      {isLoading && !data ? (
         <DashboardSkeleton />
-      ) : error ? (
-        <div
-          role="alert"
-          className="rounded-2xl border border-orbit-danger/40 bg-orbit-surface p-6 text-center"
-        >
-          <p className="text-sm font-semibold text-red-300">{error}</p>
-          <Button className="mt-4" variant="secondary" onClick={() => void loadDashboard()}>
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
+      ) : error && !data ? (
+        <ErrorMessage error={error} onRetry={() => void refresh()} retrying={isRefreshing} />
       ) : data ? (
         <>
           <DashboardHeader
             eyebrow="Doctor Workspace"
             title={data.doctor.name}
             subtitle={`${data.doctor.specialization} · ${data.doctor.department} — manage today's schedule, patient consultations, and availability.`}
+            action={isRefreshing ? <InlineRefreshBadge /> : undefined}
           />
 
-          {actionError && (
-            <p
-              role="alert"
-              className="rounded-xl border border-orbit-danger/40 bg-orbit-danger/10 px-4 py-2.5 text-xs text-red-300"
-            >
-              {actionError}
-            </p>
+          {error && (
+            <ErrorMessage
+              variant="inline"
+              error={error}
+              onRetry={() => void refresh()}
+              retrying={isRefreshing}
+            />
           )}
+
+          {actionError && <ErrorMessage variant="inline" error={actionError} />}
 
           <StatisticsGrid
             stats={[

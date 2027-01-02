@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CalendarClock } from 'lucide-react';
 import { Button } from '@/components/common/Button';
-import { doctorService } from '@/services/doctorService';
+import { useDoctors } from '@/hooks/useDoctors';
 import type { Doctor } from '@/types/doctor';
 import { extractApiErrorMessage } from '@/utils/errors';
 
@@ -27,6 +27,7 @@ export function AvailabilityManager({
   doctor: Doctor;
   onSaved: (updated: Doctor) => void;
 }) {
+  const { updateMyAvailability } = useDoctors();
   const [days, setDays] = useState<string[]>(doctor.availableDays);
   const [slots, setSlots] = useState<string[]>(doctor.availableSlots);
   const [isAvailable, setIsAvailable] = useState(doctor.isAvailable);
@@ -47,7 +48,7 @@ export function AvailabilityManager({
     setSaving(true);
     setFeedback(null);
     try {
-      const updated = await doctorService.updateMyAvailability({
+      const updated = await updateMyAvailability({
         availableDays: days,
         availableSlots: slots,
         isAvailable,
